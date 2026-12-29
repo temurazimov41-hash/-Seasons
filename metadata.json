@@ -1,0 +1,6 @@
+{
+  "name": "Живые сезоны",
+  "description": "Интерактивные миниатюрные 3D-живые обои с деревней, озером, лесом, четырьмя сезонами, реальной погодой и циклом дня и ночи.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

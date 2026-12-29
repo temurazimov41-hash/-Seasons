@@ -1,0 +1,527 @@
+package com.example.ui
+
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.VolumeOff
+import androidx.compose.material.icons.automirrored.rounded.VolumeUp
+import androidx.compose.material.icons.outlined.Cloud
+import androidx.compose.material.icons.outlined.CloudOff
+import androidx.compose.material.icons.outlined.Grain
+import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.outlined.Thunderstorm
+import androidx.compose.material.icons.outlined.Visibility
+import androidx.compose.material.icons.outlined.WbSunny
+import androidx.compose.material.icons.rounded.AcUnit
+import androidx.compose.material.icons.rounded.Wallpaper
+import androidx.compose.material.icons.rounded.WaterDrop
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.example.R
+import com.example.domain.Season
+import com.example.domain.WeatherCondition
+import com.example.ui.theme.AlpineInk
+import com.example.ui.theme.FrostedBorder
+import com.example.ui.theme.GlassDark
+import com.example.ui.theme.GlassDarkHeavy
+import com.example.ui.theme.GlassLight
+import com.example.ui.theme.HearthAmber
+import com.example.ui.theme.MistText
+import com.example.ui.theme.SnowText
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+@Composable
+fun HomeScreen(
+    state: MainUiState,
+    onInstallWallpaper: () -> Unit,
+    onOpenPreview: () -> Unit,
+    onOpenSettings: () -> Unit,
+    onRefreshWeather: () -> Unit,
+    onSelectSeason: (Season?) -> Unit,
+    onSelectWeather: (WeatherCondition?) -> Unit,
+    onToggleSound: () -> Unit
+) {
+    var showCompatibilityDialog by remember { mutableStateOf(false) }
+    val env = state.environment
+    val weather = env.weather
+    val settings = state.settings
+    val tempLabel = if (state.weather.hasData) {
+        settings.temperatureUnit.format(state.weather.temperatureC)
+    } else "—"
+    val seasonAccent = Color(env.primarySeason.accentHex)
+
+    Box(modifier = Modifier.fillMaxSize()) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .windowInsetsPadding(WindowInsets.statusBars)
+                .windowInsetsPadding(WindowInsets.navigationBars)
+                .padding(horizontal = 16.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.SpaceBetween
+        ) {
+            // Top frosted status pill + Sound toggle + Compatibility button
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .widthIn(max = 600.dp)
+                    .align(Alignment.CenterHorizontally),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(28.dp),
+                    color = GlassDark,
+                    border = BorderStroke(1.dp, FrostedBorder),
+                    modifier = Modifier.weight(1f, fill = false)
+                ) {
+                    Row(
+                        modifier = Modifier.padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(8.dp)
+                                .clip(CircleShape)
+                                .background(seasonAccent)
+                        )
+                        Spacer(Modifier.width(7.dp))
+                        Text(
+                            text = env.primarySeason.labelRu,
+                            style = MaterialTheme.typography.labelLarge,
+                            color = SnowText,
+                            maxLines = 1
+                        )
+                        Spacer(Modifier.width(7.dp))
+                        Icon(
+                            imageVector = weatherConditionIcon(weather.condition),
+                            contentDescription = weather.condition.labelRu,
+                            tint = HearthAmber,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(Modifier.width(4.dp))
+                        Text(
+                            text = "$tempLabel · ${settings.city.name}",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MistText,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false)
+                        )
+                        IconButton(
+                            onClick = onRefreshWeather,
+                            modifier = Modifier.testTag("home_refresh_weather_button")
+                        ) {
+                            if (state.isRefreshingWeather) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(16.dp),
+                                    strokeWidth = 2.dp,
+                                    color = HearthAmber
+                                )
+                            } else {
+                                Icon(
+                                    imageVector = if (state.weather.isCachedOffline && state.weather.updatedAtMillis == 0L) {
+                                        Icons.Outlined.CloudOff
+                                    } else Icons.Outlined.Refresh,
+                                    contentDescription = stringResource(R.string.action_refresh),
+                                    tint = SnowText,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+
+                Spacer(Modifier.width(8.dp))
+
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Surface(
+                        shape = CircleShape,
+                        color = GlassDark,
+                        border = BorderStroke(1.dp, if (settings.enableAmbientSound) HearthAmber.copy(alpha = 0.55f) else FrostedBorder)
+                    ) {
+                        IconButton(
+                            onClick = onToggleSound,
+                            modifier = Modifier.testTag("home_sound_toggle_button")
+                        ) {
+                            Icon(
+                                imageVector = if (settings.enableAmbientSound) {
+                                    Icons.AutoMirrored.Rounded.VolumeUp
+                                } else Icons.AutoMirrored.Rounded.VolumeOff,
+                                contentDescription = if (settings.enableAmbientSound) "Выключить звук" else "Включить звук",
+                                tint = if (settings.enableAmbientSound) HearthAmber else MistText,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                    }
+
+                    Surface(
+                        shape = CircleShape,
+                        color = GlassDark,
+                        border = BorderStroke(1.dp, FrostedBorder)
+                    ) {
+                        IconButton(
+                            onClick = { showCompatibilityDialog = true },
+                            modifier = Modifier.testTag("home_compatibility_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.Info,
+                                contentDescription = stringResource(R.string.action_compatibility),
+                                tint = SnowText,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Transient status toast pill
+            AnimatedVisibility(
+                visible = state.statusMessage != null,
+                enter = fadeIn(),
+                exit = fadeOut(),
+                modifier = Modifier.align(Alignment.CenterHorizontally)
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(20.dp),
+                    color = GlassDarkHeavy,
+                    border = BorderStroke(1.dp, FrostedBorder)
+                ) {
+                    Text(
+                        text = state.statusMessage.orEmpty(),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = SnowText,
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
+                    )
+                }
+            }
+
+            // Bottom floating control deck with quick auto/manual Season & Weather selectors
+            Surface(
+                shape = RoundedCornerShape(28.dp),
+                color = GlassDarkHeavy,
+                border = BorderStroke(1.dp, FrostedBorder),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .widthIn(max = 600.dp)
+                    .align(Alignment.CenterHorizontally)
+            ) {
+                Column(
+                    modifier = Modifier.padding(horizontal = 18.dp, vertical = 16.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.Bottom,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = stringResource(R.string.app_name),
+                                style = MaterialTheme.typography.displayMedium,
+                                color = SnowText
+                            )
+                            val syncInfo = if (settings.autoWeather) {
+                                formatWeatherSyncLabel(state.weather.updatedAtMillis, state.weather.isCachedOffline)
+                            } else "вручную"
+                            Text(
+                                text = "${env.phase.labelRu} · ${weather.condition.labelRu} · $syncInfo",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MistText,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        if (settings.enableAmbientSound && (env.primarySeason == Season.WINTER || weather.condition == WeatherCondition.SNOW) && settings.enableSleighBells) {
+                            Surface(
+                                shape = RoundedCornerShape(14.dp),
+                                color = GlassLight
+                            ) {
+                                Text(
+                                    text = "Снег · бубенцы",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = HearthAmber,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                                )
+                            }
+                        }
+                    }
+
+                    Spacer(Modifier.height(10.dp))
+
+                    // Quick Auto / Manual Season selector
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        HomeQuickChip(
+                            label = "Сезон: Авто",
+                            selected = settings.autoSeason,
+                            onClick = { onSelectSeason(null) },
+                            tag = "home_season_auto"
+                        )
+                        Season.entries.forEach { season ->
+                            HomeQuickChip(
+                                label = season.labelRu,
+                                selected = !settings.autoSeason && settings.manualSeason == season,
+                                onClick = { onSelectSeason(season) },
+                                tag = "home_season_${season.name.lowercase()}"
+                            )
+                        }
+                    }
+
+                    // Quick Auto / Manual Weather selector
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        HomeQuickChip(
+                            label = "Погода: Авто",
+                            selected = settings.autoWeather,
+                            onClick = { onSelectWeather(null) },
+                            tag = "home_weather_auto"
+                        )
+                        listOf(
+                            WeatherCondition.SNOW,
+                            WeatherCondition.RAIN,
+                            WeatherCondition.STORM,
+                            WeatherCondition.CLEAR,
+                            WeatherCondition.OVERCAST,
+                            WeatherCondition.FOG
+                        ).forEach { cond ->
+                            HomeQuickChip(
+                                label = cond.labelRu,
+                                selected = !settings.autoWeather && settings.manualWeather == cond,
+                                onClick = { onSelectWeather(cond) },
+                                tag = "home_weather_${cond.name.lowercase()}"
+                            )
+                        }
+                    }
+
+                    Spacer(Modifier.height(12.dp))
+
+                    Button(
+                        onClick = onInstallWallpaper,
+                        shape = RoundedCornerShape(18.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = HearthAmber,
+                            contentColor = AlpineInk
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(50.dp)
+                            .testTag("home_install_wallpaper_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Wallpaper,
+                            contentDescription = null,
+                            modifier = Modifier.size(20.dp)
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            text = stringResource(R.string.action_install_wallpaper),
+                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
+                        )
+                    }
+
+                    Spacer(Modifier.height(10.dp))
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        FilledTonalButton(
+                            onClick = onOpenPreview,
+                            shape = RoundedCornerShape(16.dp),
+                            colors = ButtonDefaults.filledTonalButtonColors(
+                                containerColor = GlassLight,
+                                contentColor = SnowText
+                            ),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp)
+                                .testTag("home_preview_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.Visibility,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                text = stringResource(R.string.action_preview),
+                                style = MaterialTheme.typography.labelLarge
+                            )
+                        }
+
+                        FilledTonalButton(
+                            onClick = onOpenSettings,
+                            shape = RoundedCornerShape(16.dp),
+                            colors = ButtonDefaults.filledTonalButtonColors(
+                                containerColor = GlassLight,
+                                contentColor = SnowText
+                            ),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp)
+                                .testTag("home_settings_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.Settings,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                text = stringResource(R.string.action_settings),
+                                style = MaterialTheme.typography.labelLarge
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if (showCompatibilityDialog) {
+        AlertDialog(
+            onDismissRequest = { showCompatibilityDialog = false },
+            containerColor = GlassDarkHeavy,
+            title = {
+                Text(
+                    text = stringResource(R.string.lockscreen_note_title),
+                    style = MaterialTheme.typography.headlineSmall,
+                    color = SnowText
+                )
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = stringResource(R.string.lockscreen_note_body),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MistText
+                    )
+                    Text(
+                        text = "Проверенные профили: Google Pixel, Samsung Galaxy, Xiaomi/Redmi/POCO, OnePlus. При выключении экрана рендеринг полностью останавливается.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = SnowText.copy(alpha = 0.88f)
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = { showCompatibilityDialog = false },
+                    modifier = Modifier.testTag("compatibility_close_button")
+                ) {
+                    Text(stringResource(R.string.action_close), color = HearthAmber)
+                }
+            }
+        )
+    }
+}
+
+@Composable
+private fun HomeQuickChip(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+    tag: String
+) {
+    FilterChip(
+        selected = selected,
+        onClick = onClick,
+        label = {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelMedium,
+                maxLines = 1
+            )
+        },
+        colors = FilterChipDefaults.filterChipColors(
+            selectedContainerColor = HearthAmber,
+            selectedLabelColor = AlpineInk,
+            containerColor = GlassLight,
+            labelColor = SnowText
+        ),
+        border = FilterChipDefaults.filterChipBorder(
+            enabled = true,
+            selected = selected,
+            borderColor = FrostedBorder,
+            selectedBorderColor = HearthAmber
+        ),
+        modifier = Modifier.testTag(tag)
+    )
+}
+
+fun weatherConditionIcon(condition: WeatherCondition): ImageVector = when (condition) {
+    WeatherCondition.CLEAR -> Icons.Outlined.WbSunny
+    WeatherCondition.PARTLY_CLOUDY -> Icons.Outlined.Cloud
+    WeatherCondition.OVERCAST -> Icons.Outlined.Cloud
+    WeatherCondition.FOG -> Icons.Outlined.Grain
+    WeatherCondition.DRIZZLE -> Icons.Rounded.WaterDrop
+    WeatherCondition.RAIN -> Icons.Rounded.WaterDrop
+    WeatherCondition.SNOW -> Icons.Rounded.AcUnit
+    WeatherCondition.STORM -> Icons.Outlined.Thunderstorm
+}
+
+fun formatWeatherSyncLabel(updatedMillis: Long, isOffline: Boolean): String {
+    if (updatedMillis <= 0L) return "нет данных"
+    val fmt = SimpleDateFormat("HH:mm", Locale.forLanguageTag("ru-RU"))
+    val timeStr = fmt.format(Date(updatedMillis))
+    return if (isOffline) "кэш $timeStr" else "обн. $timeStr"
+}

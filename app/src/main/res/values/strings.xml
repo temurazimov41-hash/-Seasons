@@ -1,0 +1,34 @@
+<resources>
+    <string name="app_name">Живые сезоны</string>
+    <string name="wallpaper_description">Интерактивная миниатюрная 3D-диорама деревни, озера и леса, меняющаяся вместе с сезонами, погодой и временем суток.</string>
+    <string name="wallpaper_label">Живые сезоны</string>
+
+    <string name="action_install_wallpaper">Установить обои</string>
+    <string name="action_preview">Предпросмотр</string>
+    <string name="action_settings">Настройки</string>
+    <string name="action_compatibility">Справка</string>
+    <string name="action_refresh">Обновить</string>
+    <string name="action_back">Назад</string>
+    <string name="action_apply">Применить</string>
+    <string name="action_close">Закрыть</string>
+
+    <string name="season_winter">Зима</string>
+    <string name="season_spring">Весна</string>
+    <string name="season_summer">Лето</string>
+    <string name="season_autumn">Осень</string>
+    <string name="season_auto">Авто</string>
+
+    <string name="weather_clear">Ясно</string>
+    <string name="weather_partly_cloudy">Переменная облачность</string>
+    <string name="weather_overcast">Облачно</string>
+    <string name="weather_fog">Туман</string>
+    <string name="weather_drizzle">Морось</string>
+    <string name="weather_rain">Дождь</string>
+    <string name="weather_snow">Снег</string>
+    <string name="weather_storm">Гроза</string>
+
+    <string name="lockscreen_note_title">Ограничение экрана блокировки Android</string>
+    <string name="lockscreen_note_body">Живые обои устанавливаются через штатный механизм Android. Возможность выбора экрана блокировки зависит от версии ОС и производителя устройства (Pixel, Samsung, Xiaomi и др.). Системные часы, уведомления и PIN/пароль всегда контролируются Android. Блок часов в режиме предпросмотра демонстрирует композицию сцены.</string>
+    <string name="location_rationale_title">Определение города</string>
+    <string name="location_rationale_body">Приблизительное местоположение используется только один раз для подбора ближайшего города и загрузки локальной погоды по HTTPS. Вы всегда можете выбрать город вручную без доступа к геолокации.</string>
+</resources>
