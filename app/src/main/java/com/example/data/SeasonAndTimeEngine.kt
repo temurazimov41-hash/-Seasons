@@ -23,9 +23,15 @@ object SeasonAndTimeEngine {
     fun resolveCalendarSeason(
         hemisphere: Hemisphere,
         model: CalendarModel,
+        utcOffsetSeconds: Int? = null,
         nowMillis: Long = System.currentTimeMillis()
     ): SeasonBlend {
-        val cal = Calendar.getInstance().apply { timeInMillis = nowMillis }
+        val tz = if (utcOffsetSeconds != null) {
+            java.util.SimpleTimeZone(utcOffsetSeconds * 1000, "CITY")
+        } else {
+            java.util.TimeZone.getDefault()
+        }
+        val cal = Calendar.getInstance(tz).apply { timeInMillis = nowMillis }
         val dayOfYear = cal.get(Calendar.DAY_OF_YEAR)
         val totalDays = cal.getActualMaximum(Calendar.DAY_OF_YEAR).toFloat()
 
@@ -137,15 +143,19 @@ object SeasonAndTimeEngine {
         } else {
             weather
         }
-        val hour = (overrideHour ?: currentLocalHour(activeWeather.utcOffsetSeconds)).coerceIn(0f, 24f)
-        val sunrise = activeWeather.sunriseHour.coerceIn(4f, 10f)
-        val sunset = activeWeather.sunsetHour.coerceIn(14f, 22f)
+        val hour = (overrideHour ?: if (!settings.autoTimeOfDay) {
+            settings.manualHour
+        } else {
+            currentLocalHour(activeWeather.utcOffsetSeconds)
+        }).coerceIn(0f, 23.99f)
+        val sunrise = activeWeather.sunriseHour.coerceIn(3f, 11f)
+        val sunset = activeWeather.sunsetHour.coerceIn(13f, 23f)
 
         val seasonBlend = when {
             smoothSeasonTransition != null -> smoothSeasonTransition
             overrideSeason != null -> SeasonBlend(overrideSeason, overrideSeason, 0f)
             !settings.autoSeason -> SeasonBlend(settings.manualSeason, settings.manualSeason, 0f)
-            else -> resolveCalendarSeason(settings.hemisphere, settings.calendarModel)
+            else -> resolveCalendarSeason(settings.hemisphere, settings.calendarModel, activeWeather.utcOffsetSeconds)
         }
 
         val sunElev = computeSunElevation(hour, sunrise, sunset)
@@ -153,11 +163,11 @@ object SeasonAndTimeEngine {
 
         // Smooth night curve from sun elevation
         val nightFactor = smoothstep(0.18f, -0.35f, sunElev)
-        val overcastBoost = (activeWeather.cloudCoverPercent / 100f) * 0.22f
+        val overcastBoost = (activeWeather.cloudCoverPercent / 100f) * 0.24f
         val winterCozyBoost = seasonBlend.primary.let {
             if (it == Season.WINTER || seasonBlend.secondary == Season.WINTER) 0.14f else 0f
         }
-        val warmLampFactor = (nightFactor * 1.15f + overcastBoost + winterCozyBoost).coerceIn(0f, 1f)
+        val warmLampFactor = (nightFactor * 1.18f + overcastBoost + winterCozyBoost).coerceIn(0f, 1f)
 
         return EnvironmentState(
             primarySeason = seasonBlend.primary,
@@ -194,6 +204,32 @@ object SeasonAndTimeEngine {
             val suffix = if (h24 < 12) "AM" else "PM"
             String.format("%d:%02d", h12, m) to suffix
         }
+    }
+
+    fun formatDate(
+        utcOffsetSeconds: Int? = null,
+        nowMillis: Long = System.currentTimeMillis()
+    ): String {
+        val fmt = java.text.SimpleDateFormat("EEE, d MMMM", java.util.Locale.forLanguageTag("ru-RU"))
+        fmt.timeZone = if (utcOffsetSeconds != null) {
+            java.util.SimpleTimeZone(utcOffsetSeconds * 1000, "CITY")
+        } else {
+            java.util.TimeZone.getDefault()
+        }
+        return fmt.format(java.util.Date(nowMillis)).replaceFirstChar { it.uppercase() }
+    }
+
+    fun resolvePresetHour(
+        preset: com.example.domain.TimeOfDayPreset,
+        sunrise: Float,
+        sunset: Float
+    ): Float = when (preset) {
+        com.example.domain.TimeOfDayPreset.DAWN -> (sunrise - 0.15f).coerceIn(3f, 10.5f)
+        com.example.domain.TimeOfDayPreset.MORNING -> (sunrise + 1.4f).coerceIn(5.5f, 12f)
+        com.example.domain.TimeOfDayPreset.DAY -> ((sunrise + sunset) * 0.5f).coerceIn(10f, 15.5f)
+        com.example.domain.TimeOfDayPreset.SUNSET -> (sunset + 0.05f).coerceIn(14f, 22f)
+        com.example.domain.TimeOfDayPreset.DUSK -> (sunset + 1.2f).coerceIn(15.5f, 23f)
+        com.example.domain.TimeOfDayPreset.NIGHT -> 23.2f
     }
 
     fun computeCloudShadowAlpha(cloudCover: Int, nightFactor: Float): Float {

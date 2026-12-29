@@ -1,10 +1,6 @@
 package com.example.ui
 
 import android.Manifest
-import android.annotation.SuppressLint
-import android.content.Context
-import android.content.pm.PackageManager
-import android.location.LocationManager
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -66,12 +62,15 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import com.example.R
+import com.example.data.LocationHelper
+import com.example.data.SeasonAndTimeEngine
 import com.example.domain.CalendarModel
 import com.example.domain.CityOption
 import com.example.domain.Hemisphere
 import com.example.domain.QualityProfile
 import com.example.domain.Season
 import com.example.domain.TemperatureUnit
+import com.example.domain.TimeOfDayPreset
 import com.example.domain.UserSettings
 import com.example.domain.WeatherCondition
 import com.example.ui.theme.AlpineInk
@@ -90,7 +89,11 @@ fun SettingsScreen(
     onUpdateSettings: ((UserSettings) -> UserSettings) -> Unit,
     onSelectCity: (CityOption) -> Unit,
     onSearchCities: (String) -> Unit,
-    onApplyLocation: (Double, Double) -> Unit,
+    onRequestLocation: () -> Unit,
+    onLocationError: (String) -> Unit,
+    onSelectTimeAuto: () -> Unit,
+    onSelectTimePreset: (TimeOfDayPreset) -> Unit,
+    onSetManualHour: (Float) -> Unit,
     onRefreshWeather: () -> Unit,
     onDeleteUserData: () -> Unit
 ) {
@@ -99,21 +102,16 @@ fun SettingsScreen(
     val settings = state.settings
     var showLocationRationale by remember { mutableStateOf(false) }
     var showDeleteConfirm by remember { mutableStateOf(false) }
-    var cityError by remember { mutableStateOf<String?>(null) }
 
     val locationLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.RequestPermission()
-    ) { granted ->
+        contract = ActivityResultContracts.RequestMultiplePermissions()
+    ) { perms ->
+        val granted = perms[Manifest.permission.ACCESS_FINE_LOCATION] == true ||
+            perms[Manifest.permission.ACCESS_COARSE_LOCATION] == true
         if (granted) {
-            val loc = readLastKnownLocation(context)
-            if (loc != null) {
-                cityError = null
-                onApplyLocation(loc.first, loc.second)
-            } else {
-                cityError = "Не удалось получить координаты — выберите город вручную"
-            }
+            onRequestLocation()
         } else {
-            cityError = "Доступ к геолокации отклонён — выберите город вручную"
+            onLocationError("Доступ к геолокации отклонён — выберите город вручную")
         }
     }
 
@@ -203,18 +201,13 @@ fun SettingsScreen(
                             }
                             OutlinedButton(
                                 onClick = {
-                                    val granted = ContextCompat.checkSelfPermission(
-                                        context,
-                                        Manifest.permission.ACCESS_COARSE_LOCATION
-                                    ) == PackageManager.PERMISSION_GRANTED
-                                    if (granted) {
-                                        val loc = readLastKnownLocation(context)
-                                        if (loc != null) onApplyLocation(loc.first, loc.second)
-                                        else cityError = "Не удалось получить координаты — выберите город вручную"
+                                    if (LocationHelper.hasLocationPermission(context)) {
+                                        onRequestLocation()
                                     } else {
                                         showLocationRationale = true
                                     }
                                 },
+                                enabled = !state.isLocating,
                                 shape = RoundedCornerShape(14.dp),
                                 border = BorderStroke(1.dp, FrostedBorder),
                                 modifier = Modifier.testTag("settings_auto_location_button")
@@ -226,14 +219,14 @@ fun SettingsScreen(
                                     modifier = Modifier.size(16.dp)
                                 )
                                 Spacer(Modifier.width(4.dp))
-                                Text("Рядом", color = SnowText)
+                                Text(if (state.isLocating) "Поиск..." else "Рядом", color = SnowText)
                             }
                         }
 
-                        if (cityError != null) {
+                        if (state.locationError != null) {
                             Spacer(Modifier.height(6.dp))
                             Text(
-                                text = cityError.orEmpty(),
+                                text = state.locationError,
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.error
                             )
@@ -356,6 +349,74 @@ fun SettingsScreen(
                                     )
                                 }
                             }
+                        }
+                    }
+                }
+
+                // 1.5. Time of Day & Atmosphere
+                item {
+                    val env = state.environment
+                    val (clockDigits, clockSuffix) = SeasonAndTimeEngine.formatClock(
+                        env.timeOfDayHour,
+                        settings.use24HourClock
+                    )
+                    val clockText = if (clockSuffix.isEmpty()) clockDigits else "$clockDigits $clockSuffix"
+                    SettingsSectionCard(title = "Время суток и атмосфера") {
+                        SettingSwitchRow(
+                            title = "Автоматическое время",
+                            subtitle = "По часовому поясу выбранного города ($clockText · ${env.phase.labelRu})",
+                            checked = settings.autoTimeOfDay,
+                            onCheckedChange = { checked ->
+                                if (checked) onSelectTimeAuto()
+                                else onSetManualHour(env.timeOfDayHour)
+                            },
+                            tag = "settings_auto_time_switch"
+                        )
+                        if (!settings.autoTimeOfDay) {
+                            Spacer(Modifier.height(6.dp))
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                TimeOfDayPreset.entries.forEach { preset ->
+                                    val targetHour = SeasonAndTimeEngine.resolvePresetHour(
+                                        preset,
+                                        env.weather.sunriseHour,
+                                        env.weather.sunsetHour
+                                    )
+                                    val sel = kotlin.math.abs(settings.manualHour - targetHour) < 0.75f
+                                    FilterChip(
+                                        selected = sel,
+                                        onClick = { onSelectTimePreset(preset) },
+                                        label = { Text(preset.labelRu) },
+                                        colors = FilterChipDefaults.filterChipColors(
+                                            selectedContainerColor = HearthAmber,
+                                            selectedLabelColor = AlpineInk,
+                                            containerColor = GlassLight,
+                                            labelColor = SnowText
+                                        )
+                                    )
+                                }
+                            }
+                            Spacer(Modifier.height(6.dp))
+                            Text(
+                                text = "Выбранный час: $clockText (${env.phase.labelRu})",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = SnowText
+                            )
+                            Slider(
+                                value = env.timeOfDayHour,
+                                onValueChange = onSetManualHour,
+                                valueRange = 0f..23.9f,
+                                colors = SliderDefaults.colors(
+                                    thumbColor = HearthAmber,
+                                    activeTrackColor = HearthAmber,
+                                    inactiveTrackColor = GlassLight
+                                ),
+                                modifier = Modifier.testTag("settings_time_slider")
+                            )
                         }
                     }
                 }
@@ -644,7 +705,12 @@ fun SettingsScreen(
                 TextButton(
                     onClick = {
                         showLocationRationale = false
-                        locationLauncher.launch(Manifest.permission.ACCESS_COARSE_LOCATION)
+                        locationLauncher.launch(
+                            arrayOf(
+                                Manifest.permission.ACCESS_FINE_LOCATION,
+                                Manifest.permission.ACCESS_COARSE_LOCATION
+                            )
+                        )
                     }
                 ) {
                     Text("Разрешить", color = HearthAmber)
@@ -750,15 +816,4 @@ private fun DiagnosticCell(label: String, value: String) {
         Text(value, style = MaterialTheme.typography.titleMedium, color = SnowText)
         Text(label, style = MaterialTheme.typography.labelSmall, color = MistText)
     }
-}
-
-@SuppressLint("MissingPermission")
-private fun readLastKnownLocation(context: Context): Pair<Double, Double>? {
-    val lm = context.getSystemService(Context.LOCATION_SERVICE) as? LocationManager ?: return null
-    val providers = listOf(LocationManager.NETWORK_PROVIDER, LocationManager.PASSIVE_PROVIDER, LocationManager.GPS_PROVIDER)
-    for (p in providers) {
-        val loc = runCatching { lm.getLastKnownLocation(p) }.getOrNull()
-        if (loc != null) return loc.latitude to loc.longitude
-    }
-    return null
 }

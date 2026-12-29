@@ -58,6 +58,15 @@ enum class TimeOfDayPhase(val labelRu: String) {
     NIGHT("Ночь")
 }
 
+enum class TimeOfDayPreset(val labelRu: String, val defaultHour: Float) {
+    DAWN("Рассвет", 6.2f),
+    MORNING("Утро", 8.8f),
+    DAY("День", 13.0f),
+    SUNSET("Закат", 18.2f),
+    DUSK("Сумерки", 19.6f),
+    NIGHT("Ночь", 23.0f)
+}
+
 enum class QualityProfile(
     val labelRu: String,
     val subtitleRu: String,
@@ -149,6 +158,8 @@ data class UserSettings(
     val manualSeason: Season = Season.WINTER,
     val autoWeather: Boolean = true,
     val manualWeather: WeatherCondition = WeatherCondition.SNOW,
+    val autoTimeOfDay: Boolean = true,
+    val manualHour: Float = 13.0f,
     val hemisphere: Hemisphere = Hemisphere.NORTHERN,
     val calendarModel: CalendarModel = CalendarModel.METEOROLOGICAL,
     val temperatureUnit: TemperatureUnit = TemperatureUnit.CELSIUS,

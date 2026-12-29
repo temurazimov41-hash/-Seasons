@@ -39,6 +39,8 @@ class SettingsRepository(private val context: Context) {
         val MANUAL_SEASON = stringPreferencesKey("manual_season")
         val AUTO_WEATHER = booleanPreferencesKey("auto_weather")
         val MANUAL_WEATHER = stringPreferencesKey("manual_weather")
+        val AUTO_TIME_OF_DAY = booleanPreferencesKey("auto_time_of_day")
+        val MANUAL_HOUR = floatPreferencesKey("manual_hour")
         val HEMISPHERE = stringPreferencesKey("hemisphere")
         val CALENDAR_MODEL = stringPreferencesKey("calendar_model")
         val TEMP_UNIT = stringPreferencesKey("temp_unit")
@@ -95,6 +97,8 @@ class SettingsRepository(private val context: Context) {
             manualSeason = parseEnum(p[Keys.MANUAL_SEASON], Season.WINTER),
             autoWeather = p[Keys.AUTO_WEATHER] ?: true,
             manualWeather = parseEnum(p[Keys.MANUAL_WEATHER], WeatherCondition.SNOW),
+            autoTimeOfDay = p[Keys.AUTO_TIME_OF_DAY] ?: true,
+            manualHour = (p[Keys.MANUAL_HOUR] ?: 13.0f).coerceIn(0f, 23.95f),
             hemisphere = parseEnum(p[Keys.HEMISPHERE], Hemisphere.NORTHERN),
             calendarModel = parseEnum(p[Keys.CALENDAR_MODEL], CalendarModel.METEOROLOGICAL),
             temperatureUnit = parseEnum(p[Keys.TEMP_UNIT], TemperatureUnit.CELSIUS),
@@ -155,6 +159,8 @@ class SettingsRepository(private val context: Context) {
                 manualSeason = parseEnum(p[Keys.MANUAL_SEASON], Season.WINTER),
                 autoWeather = p[Keys.AUTO_WEATHER] ?: true,
                 manualWeather = parseEnum(p[Keys.MANUAL_WEATHER], WeatherCondition.SNOW),
+                autoTimeOfDay = p[Keys.AUTO_TIME_OF_DAY] ?: true,
+                manualHour = (p[Keys.MANUAL_HOUR] ?: 13.0f).coerceIn(0f, 23.95f),
                 hemisphere = parseEnum(p[Keys.HEMISPHERE], Hemisphere.NORTHERN),
                 calendarModel = parseEnum(p[Keys.CALENDAR_MODEL], CalendarModel.METEOROLOGICAL),
                 temperatureUnit = parseEnum(p[Keys.TEMP_UNIT], TemperatureUnit.CELSIUS),
@@ -185,6 +191,8 @@ class SettingsRepository(private val context: Context) {
             p[Keys.MANUAL_SEASON] = updated.manualSeason.name
             p[Keys.AUTO_WEATHER] = updated.autoWeather
             p[Keys.MANUAL_WEATHER] = updated.manualWeather.name
+            p[Keys.AUTO_TIME_OF_DAY] = updated.autoTimeOfDay
+            p[Keys.MANUAL_HOUR] = updated.manualHour.coerceIn(0f, 23.95f)
             p[Keys.HEMISPHERE] = updated.hemisphere.name
             p[Keys.CALENDAR_MODEL] = updated.calendarModel.name
             p[Keys.TEMP_UNIT] = updated.temperatureUnit.name

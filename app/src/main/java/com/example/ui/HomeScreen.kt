@@ -1,5 +1,8 @@
 package com.example.ui
 
+import android.Manifest
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -32,6 +35,7 @@ import androidx.compose.material.icons.outlined.Cloud
 import androidx.compose.material.icons.outlined.CloudOff
 import androidx.compose.material.icons.outlined.Grain
 import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material.icons.outlined.MyLocation
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.Thunderstorm
@@ -63,13 +67,17 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
+import com.example.data.LocationHelper
+import com.example.data.SeasonAndTimeEngine
 import com.example.domain.Season
+import com.example.domain.TimeOfDayPreset
 import com.example.domain.WeatherCondition
 import com.example.ui.theme.AlpineInk
 import com.example.ui.theme.FrostedBorder
@@ -90,14 +98,37 @@ fun HomeScreen(
     onOpenPreview: () -> Unit,
     onOpenSettings: () -> Unit,
     onRefreshWeather: () -> Unit,
+    onRequestLocation: () -> Unit,
+    onLocationError: (String) -> Unit,
     onSelectSeason: (Season?) -> Unit,
     onSelectWeather: (WeatherCondition?) -> Unit,
+    onSelectTimeAuto: () -> Unit,
+    onSelectTimePreset: (TimeOfDayPreset) -> Unit,
     onToggleSound: () -> Unit
 ) {
+    val context = LocalContext.current
     var showCompatibilityDialog by remember { mutableStateOf(false) }
+    var showLocationRationale by remember { mutableStateOf(false) }
+    val locationLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestMultiplePermissions()
+    ) { perms ->
+        val granted = perms[Manifest.permission.ACCESS_FINE_LOCATION] == true ||
+            perms[Manifest.permission.ACCESS_COARSE_LOCATION] == true
+        if (granted) {
+            onRequestLocation()
+        } else {
+            onLocationError("Доступ к геолокации отклонён — выберите город вручную")
+        }
+    }
+
     val env = state.environment
     val weather = env.weather
     val settings = state.settings
+    val (clockDigits, clockSuffix) = SeasonAndTimeEngine.formatClock(
+        env.timeOfDayHour,
+        settings.use24HourClock
+    )
+    val clockLabel = if (clockSuffix.isEmpty()) clockDigits else "$clockDigits $clockSuffix"
     val tempLabel = if (state.weather.hasData) {
         settings.temperatureUnit.format(state.weather.temperatureC)
     } else "—"
@@ -190,6 +221,38 @@ fun HomeScreen(
                     Surface(
                         shape = CircleShape,
                         color = GlassDark,
+                        border = BorderStroke(1.dp, if (state.isLocating) HearthAmber else FrostedBorder)
+                    ) {
+                        IconButton(
+                            onClick = {
+                                if (LocationHelper.hasLocationPermission(context)) {
+                                    onRequestLocation()
+                                } else {
+                                    showLocationRationale = true
+                                }
+                            },
+                            modifier = Modifier.testTag("home_location_button")
+                        ) {
+                            if (state.isLocating) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(18.dp),
+                                    strokeWidth = 2.dp,
+                                    color = HearthAmber
+                                )
+                            } else {
+                                Icon(
+                                    imageVector = Icons.Outlined.MyLocation,
+                                    contentDescription = "Погода по геолокации",
+                                    tint = HearthAmber,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                        }
+                    }
+
+                    Surface(
+                        shape = CircleShape,
+                        color = GlassDark,
                         border = BorderStroke(1.dp, if (settings.enableAmbientSound) HearthAmber.copy(alpha = 0.55f) else FrostedBorder)
                     ) {
                         IconButton(
@@ -276,7 +339,7 @@ fun HomeScreen(
                                 formatWeatherSyncLabel(state.weather.updatedAtMillis, state.weather.isCachedOffline)
                             } else "вручную"
                             Text(
-                                text = "${env.phase.labelRu} · ${weather.condition.labelRu} · $syncInfo",
+                                text = "$clockLabel · ${env.phase.labelRu} · ${weather.condition.labelRu} · $syncInfo",
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MistText,
                                 maxLines = 1,
@@ -349,6 +412,36 @@ fun HomeScreen(
                                 selected = !settings.autoWeather && settings.manualWeather == cond,
                                 onClick = { onSelectWeather(cond) },
                                 tag = "home_weather_${cond.name.lowercase()}"
+                            )
+                        }
+                    }
+
+                    // Quick Auto / Manual Time of Day selector
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        HomeQuickChip(
+                            label = "Время: Авто",
+                            selected = settings.autoTimeOfDay,
+                            onClick = onSelectTimeAuto,
+                            tag = "home_time_auto"
+                        )
+                        TimeOfDayPreset.entries.forEach { preset ->
+                            val targetHour = SeasonAndTimeEngine.resolvePresetHour(
+                                preset,
+                                weather.sunriseHour,
+                                weather.sunsetHour
+                            )
+                            val isSelected = !settings.autoTimeOfDay &&
+                                kotlin.math.abs(settings.manualHour - targetHour) < 0.75f
+                            HomeQuickChip(
+                                label = preset.labelRu,
+                                selected = isSelected,
+                                onClick = { onSelectTimePreset(preset) },
+                                tag = "home_time_${preset.name.lowercase()}"
                             )
                         }
                     }
@@ -469,6 +562,35 @@ fun HomeScreen(
                     modifier = Modifier.testTag("compatibility_close_button")
                 ) {
                     Text(stringResource(R.string.action_close), color = HearthAmber)
+                }
+            }
+        )
+    }
+
+    if (showLocationRationale) {
+        AlertDialog(
+            onDismissRequest = { showLocationRationale = false },
+            containerColor = GlassDarkHeavy,
+            title = { Text(stringResource(R.string.location_rationale_title), color = SnowText) },
+            text = { Text(stringResource(R.string.location_rationale_body), color = MistText) },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showLocationRationale = false
+                        locationLauncher.launch(
+                            arrayOf(
+                                Manifest.permission.ACCESS_FINE_LOCATION,
+                                Manifest.permission.ACCESS_COARSE_LOCATION
+                            )
+                        )
+                    }
+                ) {
+                    Text("Разрешить", color = HearthAmber)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showLocationRationale = false }) {
+                    Text("Позже", color = MistText)
                 }
             }
         )

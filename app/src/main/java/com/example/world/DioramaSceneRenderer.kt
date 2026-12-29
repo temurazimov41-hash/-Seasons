@@ -250,28 +250,36 @@ class DioramaSceneRenderer(
         mapY: (Float) -> Float,
         unitScale: Float
     ) {
-        // Phase-specific color grading overlay
+        val cloudFrac = (env.weather.cloudCoverPercent / 100f).coerceIn(0f, 1f)
+        val clearFrac = 1f - cloudFrac
+        val isStorm = env.weather.condition == com.example.domain.WeatherCondition.STORM
+        val isFog = env.weather.condition == com.example.domain.WeatherCondition.FOG
+
+        // Phase-specific color grading overlay driven by real solar elevation + phase
         val overlayColor = when (env.phase) {
-            TimeOfDayPhase.DAWN -> Color.argb(46, 255, 168, 128)
-            TimeOfDayPhase.MORNING -> Color.argb(18, 255, 240, 212)
+            TimeOfDayPhase.DAWN -> Color.argb((54 * (0.45f + 0.55f * clearFrac)).toInt(), 255, 162, 128)
+            TimeOfDayPhase.MORNING -> Color.argb((26 * (0.4f + 0.6f * clearFrac)).toInt(), 255, 236, 198)
             TimeOfDayPhase.DAY -> Color.argb(0, 0, 0, 0)
-            TimeOfDayPhase.GOLDEN_HOUR -> Color.argb(44, 248, 168, 86)
-            TimeOfDayPhase.SUNSET -> Color.argb(66, 224, 108, 72)
-            TimeOfDayPhase.DUSK -> Color.argb(82, 34, 48, 92)
-            TimeOfDayPhase.NIGHT -> Color.argb((122 * env.nightFactor).toInt().coerceIn(70, 138), 10, 22, 46)
+            TimeOfDayPhase.GOLDEN_HOUR -> Color.argb((58 * (0.45f + 0.55f * clearFrac)).toInt(), 248, 158, 76)
+            TimeOfDayPhase.SUNSET -> Color.argb((78 * (0.45f + 0.55f * clearFrac)).toInt(), 228, 98, 66)
+            TimeOfDayPhase.DUSK -> Color.argb(92, 30, 44, 90)
+            TimeOfDayPhase.NIGHT -> Color.argb((136 * env.nightFactor).toInt().coerceIn(78, 150), 9, 20, 44)
         }
         if (Color.alpha(overlayColor) > 0) {
             fxPaint.color = overlayColor
             canvas.drawRect(0f, 0f, width, height, fxPaint)
         }
 
-        // Clear daytime warm sunbeam glow from upper-left
-        if (env.weather.condition == com.example.domain.WeatherCondition.CLEAR && env.nightFactor < 0.35f) {
-            val sunAlpha = ((1f - env.nightFactor / 0.35f) * 58f).toInt().coerceIn(0, 62)
+        // Clear / bright daytime warm sunbeam glow from upper-left shifting slightly with time of day
+        val dayBrightness = (1f - env.nightFactor / 0.45f).coerceIn(0f, 1f)
+        if (dayBrightness > 0.05f && clearFrac > 0.25f && !isStorm && !isFog) {
+            val sunXFrac = (0.14f + ((env.timeOfDayHour - 6f) / 12f).coerceIn(0f, 1f) * 0.72f)
+            val sunYFrac = (0.18f - env.sunElevation.coerceAtLeast(0f) * 0.12f)
+            val sunAlpha = (dayBrightness * clearFrac * 68f).toInt().coerceIn(0, 72)
             fxPaint.shader = RadialGradient(
-                width * 0.14f, height * 0.08f, width * 0.85f,
-                Color.argb(sunAlpha, 255, 244, 200),
-                Color.argb(0, 255, 235, 175),
+                width * sunXFrac, height * sunYFrac, width * 0.88f,
+                Color.argb(sunAlpha, 255, 240, 192),
+                Color.argb(0, 255, 224, 156),
                 Shader.TileMode.CLAMP
             )
             canvas.drawRect(0f, 0f, width, height, fxPaint)
@@ -279,8 +287,9 @@ class DioramaSceneRenderer(
         }
 
         // Cool desaturated tint on heavy overcast/rain, brooding storm darkness on STORM
-        if (env.weather.condition == com.example.domain.WeatherCondition.STORM) {
-            fxPaint.color = Color.argb(92, 18, 28, 42)
+        if (isStorm) {
+            val stormAlpha = if (env.nightFactor > 0.5f) 110 else 92
+            fxPaint.color = Color.argb(stormAlpha, 16, 26, 40)
             canvas.drawRect(0f, 0f, width, height, fxPaint)
         } else if (env.weather.cloudCoverPercent > 65 && env.nightFactor < 0.7f) {
             val overcastAlpha = (((env.weather.cloudCoverPercent - 65) / 35f) * 48f).toInt().coerceIn(0, 54)
@@ -288,14 +297,16 @@ class DioramaSceneRenderer(
             canvas.drawRect(0f, 0f, width, height, fxPaint)
         }
 
-        // Sky gradient band & twinkling night stars above distant pine ridge
-        val skyBottom = height * 0.24f
+        // Sky gradient band above distant pine ridge reacting smoothly to phase & weather
+        val skyBottom = height * 0.26f
         val skyTopColor = when (env.phase) {
-            TimeOfDayPhase.DAWN -> Color.argb(135, 255, 174, 142)
-            TimeOfDayPhase.SUNSET -> Color.argb(150, 238, 112, 74)
-            TimeOfDayPhase.DUSK -> Color.argb(155, 28, 38, 78)
-            TimeOfDayPhase.NIGHT -> Color.argb((195 * env.nightFactor).toInt().coerceIn(90, 200), 9, 18, 38)
-            else -> Color.argb(0, 0, 0, 0)
+            TimeOfDayPhase.DAWN -> Color.argb((148 * (0.5f + 0.5f * clearFrac)).toInt(), 255, 168, 134)
+            TimeOfDayPhase.MORNING -> Color.argb((72 * clearFrac).toInt(), 184, 218, 252)
+            TimeOfDayPhase.GOLDEN_HOUR -> Color.argb((118 * (0.5f + 0.5f * clearFrac)).toInt(), 250, 180, 102)
+            TimeOfDayPhase.SUNSET -> Color.argb((162 * (0.5f + 0.5f * clearFrac)).toInt(), 238, 106, 70)
+            TimeOfDayPhase.DUSK -> Color.argb(165, 24, 34, 74)
+            TimeOfDayPhase.NIGHT -> Color.argb((205 * env.nightFactor).toInt().coerceIn(96, 212), 8, 16, 36)
+            TimeOfDayPhase.DAY -> Color.argb(0, 0, 0, 0)
         }
         if (Color.alpha(skyTopColor) > 0) {
             fxPaint.shader = LinearGradient(
@@ -308,11 +319,29 @@ class DioramaSceneRenderer(
             fxPaint.shader = null
         }
 
-        if (env.nightFactor > 0.35f) {
-            val starBase = ((env.nightFactor - 0.35f) / 0.55f).coerceIn(0f, 1f)
+        // Moon glow & stars (naturally dimmed by clouds/storm/fog)
+        val skyClarity = (1f - cloudFrac * 0.85f).coerceIn(0f, 1f) * (if (isFog) 0.25f else 1f)
+        if (env.nightFactor > 0.35f && skyClarity > 0.15f) {
+            val nightVis = ((env.nightFactor - 0.35f) / 0.55f).coerceIn(0f, 1f) * skyClarity
+            // Soft silver moon halo in upper sky
+            val mx = width * 0.78f
+            val my = height * 0.085f
+            fxPaint.shader = RadialGradient(
+                mx, my, width * 0.28f,
+                Color.argb((nightVis * 92f).toInt().coerceIn(0, 110), 210, 228, 255),
+                Color.argb(0, 168, 198, 242),
+                Shader.TileMode.CLAMP
+            )
+            canvas.drawCircle(mx, my, width * 0.28f, fxPaint)
+            fxPaint.shader = null
+            // Crisp little moon disc
+            fxPaint.color = Color.argb((nightVis * 215f).toInt().coerceIn(0, 220), 240, 246, 255)
+            canvas.drawCircle(mx, my, 9.5f * unitScale, fxPaint)
+
+            // Twinkling stars
             WorldMap.starAnchors.forEachIndexed { idx, s ->
                 val twinkle = 0.45f + 0.55f * sin(elapsedSec * 2.1f + idx * 1.4f)
-                val alpha = (starBase * twinkle * 225f).toInt().coerceIn(0, 235)
+                val alpha = (nightVis * twinkle * 230f).toInt().coerceIn(0, 235)
                 fxPaint.color = Color.argb(alpha, 240, 246, 255)
                 canvas.drawCircle(mapX(s.x), mapY(s.y), (1.1f + (idx % 2) * 0.6f) * unitScale, fxPaint)
             }

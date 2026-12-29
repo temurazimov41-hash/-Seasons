@@ -73,6 +73,8 @@ class CharacterSystem(private val rng: Random = Random(42)) {
     private var footprintSpawnAccum = 0f
     var snowmanGrowth: Float = 0.85f
     private var elapsedSec = 0f
+    private var dynamicShadowOffsetX = 3.5f
+    private var dynamicShadowAlpha = 88
 
     // Reusable drawing primitives (zero allocation in render loop)
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
@@ -592,6 +594,13 @@ class CharacterSystem(private val rng: Random = Random(42)) {
         val autumnWeight = env.seasonWeight(Season.AUTUMN)
         val summerWeight = env.seasonWeight(Season.SUMMER)
 
+        // Dynamic solar cast shadow vector reacting to time of day & overcast
+        val dayProgress = ((env.timeOfDayHour - env.weather.sunriseHour) /
+            (env.weather.sunsetHour - env.weather.sunriseHour).coerceAtLeast(4f)).coerceIn(0f, 1f)
+        dynamicShadowOffsetX = ((dayProgress - 0.5f) * 14f).coerceIn(-8f, 8f)
+        val cloudSoft = (1f - env.weather.cloudCoverPercent / 145f).coerceIn(0.32f, 1f)
+        dynamicShadowAlpha = ((1f - env.nightFactor * 0.62f) * cloudSoft * 98f).toInt().coerceIn(24, 102)
+
         // 1. Snow footprints on paths
         if (winterWeight > 0.25f) {
             for (fp in footprints) {
@@ -741,14 +750,16 @@ class CharacterSystem(private val rng: Random = Random(42)) {
         val skinColor = if (a.variant % 3 == 0) 0xFFEEC5A4.toInt() else 0xFFF3CFB2.toInt()
         val darkEdge = Color.argb(135, 18, 22, 28)
 
-        // 1. Directional cast shadow stretching toward lower-right (sun is upper-left!)
+        // 1. Directional cast shadow shifting smoothly with real solar position
         if (showShadows) {
-            paint.color = Color.argb(92, 16, 26, 40)
+            paint.color = Color.argb(dynamicShadowAlpha, 16, 26, 40)
+            val sLeft = fx - 4.4f * sz + dynamicShadowOffsetX.coerceAtMost(0f) * sz
+            val sRight = fx + 4.4f * sz + dynamicShadowOffsetX.coerceAtLeast(0f) * sz
             oval.set(
-                fx - 3.6f * sz,
-                fy - 2.0f * sz,
-                fx + 10.5f * sz,
-                fy + 3.4f * sz
+                sLeft,
+                fy - 1.9f * sz,
+                sRight,
+                fy + 3.2f * sz
             )
             canvas.drawOval(oval, paint)
         }

@@ -69,6 +69,7 @@ import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.data.SeasonAndTimeEngine
 import com.example.domain.Season
+import com.example.domain.TimeOfDayPreset
 import com.example.domain.WeatherCondition
 import com.example.ui.theme.AlpineInk
 import com.example.ui.theme.FrostedBorder
@@ -78,9 +79,6 @@ import com.example.ui.theme.GlassLight
 import com.example.ui.theme.HearthAmber
 import com.example.ui.theme.MistText
 import com.example.ui.theme.SnowText
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
 import kotlin.math.roundToInt
 
 @Composable
@@ -90,6 +88,7 @@ fun PreviewScreen(
     onInstallWallpaper: () -> Unit,
     onSelectSeason: (Season?) -> Unit,
     onChangeHour: (Float?) -> Unit,
+    onSelectTimePreset: (TimeOfDayPreset) -> Unit,
     onSelectWeather: (WeatherCondition?) -> Unit,
     onToggleClock: (Boolean) -> Unit,
     onToggleSound: () -> Unit
@@ -109,8 +108,8 @@ fun PreviewScreen(
         offset = Offset(0f, 3f),
         blurRadius = 12f
     )
-    val dateLabel = remember {
-        SimpleDateFormat("EEE, d MMMM", Locale.forLanguageTag("ru-RU")).format(Date())
+    val dateLabel = remember(env.weather.utcOffsetSeconds, state.weather.updatedAtMillis) {
+        SeasonAndTimeEngine.formatDate(env.weather.utcOffsetSeconds)
     }
 
     Box(modifier = Modifier.fillMaxSize()) {
@@ -340,7 +339,7 @@ fun PreviewScreen(
                                 color = SnowText
                             )
                             Text(
-                                text = "Тестовые параметры не меняют календарь и кэш",
+                                text = "Изменения сразу применяются к сцене и живым обоям",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MistText
                             )
@@ -397,14 +396,18 @@ fun PreviewScreen(
                                         )
                                         Spacer(Modifier.width(6.dp))
                                         Text(
-                                            text = "Время суток: $clockDigits",
+                                            text = if (settings.autoTimeOfDay) {
+                                                "Время суток: $clockDigits (Авто)"
+                                            } else {
+                                                "Время суток: $clockDigits (Вручную)"
+                                            },
                                             style = MaterialTheme.typography.labelLarge,
                                             color = SnowText
                                         )
                                     }
-                                    if (state.previewHourOverride != null) {
+                                    if (!settings.autoTimeOfDay) {
                                         Text(
-                                            text = "Сбросить",
+                                            text = "Авто",
                                             style = MaterialTheme.typography.labelMedium,
                                             color = HearthAmber,
                                             modifier = Modifier
@@ -425,6 +428,34 @@ fun PreviewScreen(
                                     ),
                                     modifier = Modifier.testTag("preview_time_slider")
                                 )
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .horizontalScroll(rememberScrollState()),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    SeasonChip(
+                                        label = "Авто",
+                                        selected = settings.autoTimeOfDay,
+                                        onClick = { onChangeHour(null) },
+                                        tag = "preview_time_auto"
+                                    )
+                                    TimeOfDayPreset.entries.forEach { preset ->
+                                        val targetHour = SeasonAndTimeEngine.resolvePresetHour(
+                                            preset,
+                                            env.weather.sunriseHour,
+                                            env.weather.sunsetHour
+                                        )
+                                        val selected = !settings.autoTimeOfDay &&
+                                            kotlin.math.abs(settings.manualHour - targetHour) < 0.75f
+                                        SeasonChip(
+                                            label = preset.labelRu,
+                                            selected = selected,
+                                            onClick = { onSelectTimePreset(preset) },
+                                            tag = "preview_time_${preset.name.lowercase()}"
+                                        )
+                                    }
+                                }
                             }
 
                             // Weather effects showcase

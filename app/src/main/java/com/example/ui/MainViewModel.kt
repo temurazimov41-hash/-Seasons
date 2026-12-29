@@ -5,13 +5,17 @@ import android.content.Context
 import android.os.PowerManager
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.data.LocationFetchResult
+import com.example.data.LocationHelper
 import com.example.data.SeasonAndTimeEngine
 import com.example.data.SettingsRepository
 import com.example.data.WeatherRepository
 import com.example.domain.CityOption
 import com.example.domain.DiagnosticsSnapshot
 import com.example.domain.EnvironmentState
+import com.example.domain.Hemisphere
 import com.example.domain.Season
+import com.example.domain.TimeOfDayPreset
 import com.example.domain.UserSettings
 import com.example.domain.WeatherCondition
 import com.example.domain.WeatherData
@@ -41,13 +45,13 @@ data class MainUiState(
         WeatherData.initialEmpty(CityOption.defaultCity)
     ),
     val isRefreshingWeather: Boolean = false,
+    val isLocating: Boolean = false,
+    val locationError: String? = null,
     val statusMessage: String? = null,
     val citySearchQuery: String = "",
     val citySearchResults: List<CityOption> = CityOption.presets,
     val isSearchingCities: Boolean = false,
     val diagnostics: DiagnosticsSnapshot = DiagnosticsSnapshot(),
-    // Preview-only hour scrubber (null = live real solar time of the selected city)
-    val previewHourOverride: Float? = null,
     val showPreviewClockOverlay: Boolean = true
 )
 
@@ -66,6 +70,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     // Smooth seasonal cross-fade state (single cancellable coroutine job)
     private var transitionJob: Job? = null
     private var weatherFetchJob: Job? = null
+    private var locationJob: Job? = null
     private var transitionFromSeason: Season? = null
     private var transitionToSeason: Season? = null
     private var transitionBlend: Float = 1f
@@ -73,10 +78,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val minuteTick = MutableStateFlow(System.currentTimeMillis())
 
     init {
-        // Periodic time-of-day sync tick (every 20s)
+        // Periodic time-of-day sync tick (every 15s)
         viewModelScope.launch {
             while (true) {
-                delay(20_000L)
+                delay(15_000L)
                 minuteTick.value = System.currentTimeMillis()
             }
         }
@@ -91,11 +96,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 settings to (cachedWeather ?: WeatherData.initialEmpty(settings.city))
             }.collect { (settings, weather) ->
                 val cur = _uiState.value
-                val env = buildEnv(
-                    settings = settings,
-                    weather = weather,
-                    hourOverride = if (cur.route == AppRoute.PREVIEW) cur.previewHourOverride else null
-                )
+                val env = buildEnv(settings = settings, weather = weather)
                 _uiState.value = cur.copy(
                     settings = settings,
                     weather = weather,
@@ -111,14 +112,22 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun onAppResumed() {
+        val now = System.currentTimeMillis()
+        minuteTick.value = now
+        val cur = _uiState.value
+        val staleMs = 15 * 60 * 1000L
+        if (!cur.isRefreshingWeather && (!cur.weather.hasData || (now - cur.weather.updatedAtMillis) > staleMs)) {
+            refreshWeather(cur.settings.city)
+        }
+    }
+
     fun navigateTo(route: AppRoute) {
         val cur = _uiState.value
-        val env = buildEnv(
-            settings = cur.settings,
-            weather = cur.weather,
-            hourOverride = if (route == AppRoute.PREVIEW) cur.previewHourOverride else null
+        _uiState.value = cur.copy(
+            route = route,
+            environment = buildEnv(settings = cur.settings, weather = cur.weather)
         )
-        _uiState.value = cur.copy(route = route, environment = env)
     }
 
     fun refreshWeather(city: CityOption = _uiState.value.settings.city) {
@@ -133,11 +142,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     weather = fresh,
                     isRefreshingWeather = false,
                     statusMessage = "Погода обновлена (${fresh.cityName})",
-                    environment = buildEnv(
-                        settings = cur.settings,
-                        weather = fresh,
-                        hourOverride = if (cur.route == AppRoute.PREVIEW) cur.previewHourOverride else null
-                    )
+                    environment = buildEnv(settings = cur.settings, weather = fresh)
                 )
             }.onFailure {
                 _events.tryEmit(WorldEvent.NetworkUnavailable)
@@ -165,16 +170,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
         val oldPrimary = cur.environment.primarySeason
         val newPrimary = if (updated.autoSeason) {
-            SeasonAndTimeEngine.resolveCalendarSeason(updated.hemisphere, updated.calendarModel).primary
+            SeasonAndTimeEngine.resolveCalendarSeason(
+                updated.hemisphere,
+                updated.calendarModel,
+                cur.weather.utcOffsetSeconds
+            ).primary
         } else {
             updated.manualSeason
         }
 
-        val immediateEnv = buildEnv(
-            settings = updated,
-            weather = cur.weather,
-            hourOverride = if (cur.route == AppRoute.PREVIEW) cur.previewHourOverride else null
-        )
+        val immediateEnv = buildEnv(settings = updated, weather = cur.weather)
         _uiState.value = cur.copy(
             settings = updated,
             environment = immediateEnv
@@ -195,13 +200,68 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun selectCity(city: CityOption) {
-        updateSettings { it.copy(city = city, autoWeather = true) }
+        val hemisphere = if (city.latitude < 0.0) Hemisphere.SOUTHERN else Hemisphere.NORTHERN
+        val cur = _uiState.value
+        // Clear stale timezone offset immediately so clock never flashes the previous city's time
+        val resetWeather = cur.weather.copy(
+            cityName = city.name,
+            latitude = city.latitude,
+            longitude = city.longitude,
+            utcOffsetSeconds = null
+        )
+        _uiState.value = cur.copy(
+            weather = resetWeather,
+            locationError = null,
+            environment = buildEnv(
+                settings = cur.settings.copy(city = city, autoWeather = true, autoTimeOfDay = true, hemisphere = hemisphere),
+                weather = resetWeather
+            )
+        )
+        updateSettings { it.copy(city = city, autoWeather = true, autoTimeOfDay = true, hemisphere = hemisphere) }
         refreshWeather(city)
     }
 
-    fun applyApproximateLocation(lat: Double, lon: Double) {
-        val matched = weatherRepo.nearestCityName(lat, lon)
-        selectCity(matched)
+    /**
+     * Fetches a real GPS / Network / Fused location fix, reverse-geocodes the exact coordinates
+     * to a Russian city label, updates hemisphere, and loads real Open-Meteo weather for those coordinates.
+     */
+    fun locateAndApplyWeather(context: Context) {
+        if (_uiState.value.isLocating) return
+        locationJob?.cancel()
+        _uiState.value = _uiState.value.copy(
+            isLocating = true,
+            locationError = null,
+            statusMessage = "Определяем местоположение..."
+        )
+        locationJob = viewModelScope.launch {
+            when (val res = LocationHelper.fetchCurrentLocation(context)) {
+                is LocationFetchResult.Success -> {
+                    val city = LocationHelper.reverseGeocodeCity(context, res.latitude, res.longitude)
+                    _uiState.value = _uiState.value.copy(
+                        isLocating = false,
+                        locationError = null,
+                        statusMessage = "Геолокация: ${city.name}"
+                    )
+                    selectCity(city)
+                }
+                LocationFetchResult.PermissionDenied -> {
+                    val msg = "Доступ к геолокации отклонён — выберите город вручную"
+                    _uiState.value = _uiState.value.copy(isLocating = false, locationError = msg, statusMessage = msg)
+                }
+                LocationFetchResult.ProvidersDisabled -> {
+                    val msg = "Включите геолокацию (GPS) в настройках устройства"
+                    _uiState.value = _uiState.value.copy(isLocating = false, locationError = msg, statusMessage = msg)
+                }
+                LocationFetchResult.Unavailable -> {
+                    val msg = "Не удалось получить координаты — выберите город вручную"
+                    _uiState.value = _uiState.value.copy(isLocating = false, locationError = msg, statusMessage = msg)
+                }
+            }
+        }
+    }
+
+    fun reportLocationError(message: String) {
+        _uiState.value = _uiState.value.copy(isLocating = false, locationError = message, statusMessage = message)
     }
 
     fun updateCitySearch(query: String) {
@@ -234,27 +294,35 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun selectTimeOfDayAuto() {
+        minuteTick.value = System.currentTimeMillis()
+        updateSettings { it.copy(autoTimeOfDay = true) }
+    }
+
+    fun selectTimeOfDayPreset(preset: TimeOfDayPreset) {
+        val w = _uiState.value.weather
+        val hour = SeasonAndTimeEngine.resolvePresetHour(preset, w.sunriseHour, w.sunsetHour)
+        updateSettings { it.copy(autoTimeOfDay = false, manualHour = hour) }
+    }
+
+    fun setManualHour(hour: Float?) {
+        if (hour == null) {
+            selectTimeOfDayAuto()
+        } else {
+            val clamped = hour.coerceIn(0f, 23.95f)
+            updateSettings { it.copy(autoTimeOfDay = false, manualHour = clamped) }
+        }
+    }
+
     fun toggleAmbientSound() {
         updateSettings { it.copy(enableAmbientSound = !it.enableAmbientSound) }
     }
 
-    fun setPreviewSeason(season: Season?) {
-        selectSeasonMode(season)
-    }
+    fun setPreviewSeason(season: Season?) = selectSeasonMode(season)
 
-    fun setPreviewHour(hour: Float?) {
-        val cur = _uiState.value
-        val env = buildEnv(
-            settings = cur.settings,
-            weather = cur.weather,
-            hourOverride = hour
-        )
-        _uiState.value = cur.copy(previewHourOverride = hour, environment = env)
-    }
+    fun setPreviewHour(hour: Float?) = setManualHour(hour)
 
-    fun setPreviewWeather(condition: WeatherCondition?) {
-        selectWeatherMode(condition)
-    }
+    fun setPreviewWeather(condition: WeatherCondition?) = selectWeatherMode(condition)
 
     fun setShowPreviewClock(show: Boolean) {
         _uiState.value = _uiState.value.copy(showPreviewClockOverlay = show)
@@ -272,7 +340,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             _uiState.value = _uiState.value.copy(
                 settings = defaultSettings,
                 weather = emptyWeather,
-                environment = buildEnv(defaultSettings, emptyWeather, null),
+                locationError = null,
+                environment = buildEnv(defaultSettings, emptyWeather),
                 statusMessage = "Сохранённый город и настройки удалены"
             )
             refreshWeather(CityOption.defaultCity)
@@ -290,11 +359,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 transitionBlend = i.toFloat() / steps.toFloat()
                 val cur = _uiState.value
                 _uiState.value = cur.copy(
-                    environment = buildEnv(
-                        settings = cur.settings,
-                        weather = cur.weather,
-                        hourOverride = if (cur.route == AppRoute.PREVIEW) cur.previewHourOverride else null
-                    )
+                    environment = buildEnv(settings = cur.settings, weather = cur.weather)
                 )
                 delay(24L)
             }
@@ -303,19 +368,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             transitionBlend = 1f
             val cur = _uiState.value
             _uiState.value = cur.copy(
-                environment = buildEnv(
-                    settings = cur.settings,
-                    weather = cur.weather,
-                    hourOverride = if (cur.route == AppRoute.PREVIEW) cur.previewHourOverride else null
-                )
+                environment = buildEnv(settings = cur.settings, weather = cur.weather)
             )
         }
     }
 
     private fun buildEnv(
         settings: UserSettings,
-        weather: WeatherData,
-        hourOverride: Float?
+        weather: WeatherData
     ): EnvironmentState {
         val smoothBlend = if (transitionFromSeason != null && transitionToSeason != null) {
             SeasonAndTimeEngine.SeasonBlend(
@@ -325,14 +385,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             )
         } else null
 
-        // IMPORTANT: overrideWeather is null so SeasonAndTimeEngine cleanly honors
-        // settings.autoWeather / settings.manualWeather as the single source of truth!
+        // Single source of truth: SeasonAndTimeEngine reads autoSeason, autoWeather, and autoTimeOfDay
+        // directly from persisted UserSettings so Home, Preview, Settings, and Live Wallpaper always match.
         return SeasonAndTimeEngine.buildEnvironmentState(
             settings = settings,
             weather = weather,
             batterySaverActive = powerManager?.isPowerSaveMode == true,
             overrideSeason = null,
-            overrideHour = hourOverride,
+            overrideHour = null,
             overrideWeather = null,
             smoothSeasonTransition = smoothBlend
         )

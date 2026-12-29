@@ -59,8 +59,12 @@ class MainActivity : ComponentActivity() {
                                 onOpenPreview = { viewModel.navigateTo(AppRoute.PREVIEW) },
                                 onOpenSettings = { viewModel.navigateTo(AppRoute.SETTINGS) },
                                 onRefreshWeather = { viewModel.refreshWeather() },
+                                onRequestLocation = { viewModel.locateAndApplyWeather(this@MainActivity) },
+                                onLocationError = viewModel::reportLocationError,
                                 onSelectSeason = viewModel::selectSeasonMode,
                                 onSelectWeather = viewModel::selectWeatherMode,
+                                onSelectTimeAuto = viewModel::selectTimeOfDayAuto,
+                                onSelectTimePreset = viewModel::selectTimeOfDayPreset,
                                 onToggleSound = viewModel::toggleAmbientSound
                             )
                             AppRoute.PREVIEW -> PreviewScreen(
@@ -69,6 +73,7 @@ class MainActivity : ComponentActivity() {
                                 onInstallWallpaper = ::launchLiveWallpaperPicker,
                                 onSelectSeason = viewModel::setPreviewSeason,
                                 onChangeHour = viewModel::setPreviewHour,
+                                onSelectTimePreset = viewModel::selectTimeOfDayPreset,
                                 onSelectWeather = viewModel::setPreviewWeather,
                                 onToggleClock = viewModel::setShowPreviewClock,
                                 onToggleSound = viewModel::toggleAmbientSound
@@ -79,7 +84,11 @@ class MainActivity : ComponentActivity() {
                                 onUpdateSettings = viewModel::updateSettings,
                                 onSelectCity = viewModel::selectCity,
                                 onSearchCities = viewModel::updateCitySearch,
-                                onApplyLocation = viewModel::applyApproximateLocation,
+                                onRequestLocation = { viewModel.locateAndApplyWeather(this@MainActivity) },
+                                onLocationError = viewModel::reportLocationError,
+                                onSelectTimeAuto = viewModel::selectTimeOfDayAuto,
+                                onSelectTimePreset = viewModel::selectTimeOfDayPreset,
+                                onSetManualHour = { viewModel.setManualHour(it) },
                                 onRefreshWeather = { viewModel.refreshWeather() },
                                 onDeleteUserData = viewModel::deleteUserData
                             )
@@ -88,6 +97,11 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        viewModel.onAppResumed()
     }
 
     private fun launchLiveWallpaperPicker() {

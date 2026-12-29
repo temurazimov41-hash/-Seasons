@@ -254,26 +254,27 @@ class AmbientSoundEngine {
                     }
                     out += bellSum
 
-                    // Gentle spring/summer daytime bird chirp or summer night cricket whisper
+                    // Gentle spring/summer daytime & dawn bird chirp or summer night cricket whisper
                     if (!isWinterOrSnow && targetStorm < 0.2f && targetRain < 0.2f) {
                         if (env.nightFactor > 0.55f && env.primarySeason == Season.SUMMER) {
                             cricketPhase += invSr
                             val pulse = if ((cricketPhase % 1.4f) < 0.25f) {
                                 sin(2f * PI.toFloat() * 34f * cricketPhase).coerceAtLeast(0f)
                             } else 0f
-                            out += sin(2f * PI.toFloat() * 3850f * t) * pulse * 0.014f
-                        } else if (env.nightFactor < 0.4f && (env.primarySeason == Season.SPRING || env.primarySeason == Season.SUMMER)) {
+                            out += sin(2f * PI.toFloat() * 3850f * t) * pulse * 0.016f
+                        } else if (env.nightFactor < 0.5f && (env.primarySeason == Season.SPRING || env.primarySeason == Season.SUMMER)) {
                             nextNatureCountdown -= invSr
                             if (nextNatureCountdown <= 0f) {
                                 birdAge = 0f
                                 birdBaseFreq = 1650f + rng.nextFloat() * 900f
-                                nextNatureCountdown = 5.5f + rng.nextFloat() * 6.5f
+                                val morningBoost = if (env.phase == com.example.domain.TimeOfDayPhase.DAWN || env.phase == com.example.domain.TimeOfDayPhase.MORNING) 0.72f else 1f
+                                nextNatureCountdown = (4.8f + rng.nextFloat() * 5.8f) * morningBoost
                             }
                             if (birdAge < 0.24f) {
                                 birdAge += invSr
                                 val chirpF = birdBaseFreq + sin(birdAge * 42f) * 320f
                                 val chirpEnv = sin((birdAge / 0.24f) * PI.toFloat())
-                                out += sin(2f * PI.toFloat() * chirpF * birdAge) * chirpEnv * 0.022f
+                                out += sin(2f * PI.toFloat() * chirpF * birdAge) * chirpEnv * 0.024f
                             }
                         }
                     }

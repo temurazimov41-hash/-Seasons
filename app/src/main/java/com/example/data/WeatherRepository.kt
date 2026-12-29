@@ -129,23 +129,30 @@ class WeatherRepository(private val settingsRepository: SettingsRepository) {
         return (h + m / 60f).coerceIn(0f, 24f)
     }
 
-    fun nearestCityName(lat: Double, lon: Double): CityOption {
-        var best = CityOption.defaultCity
-        var bestDist = Double.MAX_VALUE
-        for (city in CityOption.presets) {
+    fun buildGeoCityOption(lat: Double, lon: Double): CityOption {
+        val nearbyPreset = CityOption.presets.minByOrNull { city ->
             val dLat = city.latitude - lat
             val dLon = city.longitude - lon
-            val dist = dLat * dLat + dLon * dLon
-            if (dist < bestDist) {
-                bestDist = dist
-                best = city
-            }
+            dLat * dLat + dLon * dLon
+        }?.takeIf { city ->
+            val dLat = city.latitude - lat
+            val dLon = city.longitude - lon
+            (dLat * dLat + dLon * dLon) < 0.05
         }
-        return if (bestDist < 12.0) best else CityOption(
-            name = String.format("%.2f°, %.2f°", lat, lon),
-            region = "Текущее местоположение",
-            latitude = lat,
-            longitude = lon
-        )
+        return if (nearbyPreset != null) {
+            CityOption(
+                name = nearbyPreset.name,
+                region = nearbyPreset.region,
+                latitude = lat,
+                longitude = lon
+            )
+        } else {
+            CityOption(
+                name = String.format(java.util.Locale.US, "%.2f°, %.2f°", lat, lon),
+                region = "По геолокации",
+                latitude = lat,
+                longitude = lon
+            )
+        }
     }
 }
