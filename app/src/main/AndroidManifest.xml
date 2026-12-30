@@ -44,6 +44,11 @@
                 android:name="android.service.wallpaper"
                 android:resource="@xml/living_seasons_wallpaper" />
         </service>
+
+        <service
+            android:name=".data.WeatherSyncJobService"
+            android:exported="true"
+            android:permission="android.permission.BIND_JOB_SERVICE" />
     </application>
 
 </manifest>

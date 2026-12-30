@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.data.WeatherSyncJobService
 import com.example.ui.AppRoute
 import com.example.ui.DioramaViewport
 import com.example.ui.HomeScreen
@@ -34,6 +35,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        WeatherSyncJobService.schedule(this)
 
         setContent {
             LivingSeasonsTheme {
@@ -43,6 +45,7 @@ class MainActivity : ComponentActivity() {
                     // Shared live miniature diorama runs seamlessly behind Home, Preview, and Settings
                     DioramaViewport(
                         environmentState = state.environment,
+                        fireworkTriggerSeq = state.fireworkTriggerSeq,
                         onDiagnosticsUpdated = viewModel::updateDiagnostics,
                         modifier = Modifier.fillMaxSize()
                     )
@@ -65,6 +68,8 @@ class MainActivity : ComponentActivity() {
                                 onSelectWeather = viewModel::selectWeatherMode,
                                 onSelectTimeAuto = viewModel::selectTimeOfDayAuto,
                                 onSelectTimePreset = viewModel::selectTimeOfDayPreset,
+                                onSelectHoliday = viewModel::selectHolidayMode,
+                                onLaunchFireworks = viewModel::triggerFireworkSalvo,
                                 onToggleSound = viewModel::toggleAmbientSound
                             )
                             AppRoute.PREVIEW -> PreviewScreen(
@@ -89,6 +94,8 @@ class MainActivity : ComponentActivity() {
                                 onSelectTimeAuto = viewModel::selectTimeOfDayAuto,
                                 onSelectTimePreset = viewModel::selectTimeOfDayPreset,
                                 onSetManualHour = { viewModel.setManualHour(it) },
+                                onSelectHoliday = viewModel::selectHolidayMode,
+                                onLaunchFireworks = viewModel::triggerFireworkSalvo,
                                 onRefreshWeather = { viewModel.refreshWeather() },
                                 onDeleteUserData = viewModel::deleteUserData
                             )

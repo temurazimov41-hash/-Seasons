@@ -14,6 +14,7 @@ import androidx.datastore.preferences.preferencesDataStore
 import com.example.domain.CalendarModel
 import com.example.domain.CityOption
 import com.example.domain.Hemisphere
+import com.example.domain.HolidayEvent
 import com.example.domain.QualityProfile
 import com.example.domain.Season
 import com.example.domain.TemperatureUnit
@@ -57,6 +58,11 @@ class SettingsRepository(private val context: Context) {
         val ENABLE_REFLECTIONS = booleanPreferencesKey("enable_reflections")
         val ENABLE_SHADOWS = booleanPreferencesKey("enable_shadows")
         val ENABLE_DEPTH_BLUR = booleanPreferencesKey("enable_depth_blur")
+        val ENABLE_PARALLAX = booleanPreferencesKey("enable_parallax")
+        val ENABLE_TOUCH_FX = booleanPreferencesKey("enable_touch_fx")
+        val ENABLE_HOLIDAY_EVENTS = booleanPreferencesKey("enable_holiday_events")
+        val AUTO_HOLIDAY = booleanPreferencesKey("auto_holiday")
+        val MANUAL_HOLIDAY = stringPreferencesKey("manual_holiday")
         val PARTICLE_DENSITY = floatPreferencesKey("particle_density")
         val QUALITY_PROFILE = stringPreferencesKey("quality_profile")
 
@@ -75,6 +81,7 @@ class SettingsRepository(private val context: Context) {
         val W_PRECIP = doublePreferencesKey("w_precip")
         val W_CLOUD = intPreferencesKey("w_cloud")
         val W_WIND = doublePreferencesKey("w_wind")
+        val W_WIND_DIR = doublePreferencesKey("w_wind_dir")
         val W_HUMID = intPreferencesKey("w_humid")
         val W_PRESSURE = intPreferencesKey("w_pressure")
         val W_VIS = doublePreferencesKey("w_vis")
@@ -113,6 +120,11 @@ class SettingsRepository(private val context: Context) {
             enableReflections = p[Keys.ENABLE_REFLECTIONS] ?: true,
             enableShadows = p[Keys.ENABLE_SHADOWS] ?: true,
             enableDepthBlur = p[Keys.ENABLE_DEPTH_BLUR] ?: true,
+            enableParallax = p[Keys.ENABLE_PARALLAX] ?: true,
+            enableTouchEffects = p[Keys.ENABLE_TOUCH_FX] ?: true,
+            enableHolidayEvents = p[Keys.ENABLE_HOLIDAY_EVENTS] ?: true,
+            autoHoliday = p[Keys.AUTO_HOLIDAY] ?: true,
+            manualHoliday = parseEnum(p[Keys.MANUAL_HOLIDAY], HolidayEvent.NONE),
             particleDensity = p[Keys.PARTICLE_DENSITY] ?: 0.85f,
             qualityProfile = parseEnum(p[Keys.QUALITY_PROFILE], QualityProfile.STANDARD),
             enableAmbientSound = p[Keys.ENABLE_SOUND] ?: true,
@@ -135,6 +147,7 @@ class SettingsRepository(private val context: Context) {
             precipitationMm = p[Keys.W_PRECIP] ?: 0.0,
             cloudCoverPercent = p[Keys.W_CLOUD] ?: 20,
             windSpeedKmh = p[Keys.W_WIND] ?: 5.0,
+            windDirectionDeg = p[Keys.W_WIND_DIR] ?: 245.0,
             humidityPercent = p[Keys.W_HUMID] ?: 50,
             pressureHpa = p[Keys.W_PRESSURE] ?: 1013,
             visibilityKm = p[Keys.W_VIS] ?: 10.0,
@@ -175,6 +188,11 @@ class SettingsRepository(private val context: Context) {
                 enableReflections = p[Keys.ENABLE_REFLECTIONS] ?: true,
                 enableShadows = p[Keys.ENABLE_SHADOWS] ?: true,
                 enableDepthBlur = p[Keys.ENABLE_DEPTH_BLUR] ?: true,
+                enableParallax = p[Keys.ENABLE_PARALLAX] ?: true,
+                enableTouchEffects = p[Keys.ENABLE_TOUCH_FX] ?: true,
+                enableHolidayEvents = p[Keys.ENABLE_HOLIDAY_EVENTS] ?: true,
+                autoHoliday = p[Keys.AUTO_HOLIDAY] ?: true,
+                manualHoliday = parseEnum(p[Keys.MANUAL_HOLIDAY], HolidayEvent.NONE),
                 particleDensity = p[Keys.PARTICLE_DENSITY] ?: 0.85f,
                 qualityProfile = parseEnum(p[Keys.QUALITY_PROFILE], QualityProfile.STANDARD),
                 enableAmbientSound = p[Keys.ENABLE_SOUND] ?: true,
@@ -207,6 +225,11 @@ class SettingsRepository(private val context: Context) {
             p[Keys.ENABLE_REFLECTIONS] = updated.enableReflections
             p[Keys.ENABLE_SHADOWS] = updated.enableShadows
             p[Keys.ENABLE_DEPTH_BLUR] = updated.enableDepthBlur
+            p[Keys.ENABLE_PARALLAX] = updated.enableParallax
+            p[Keys.ENABLE_TOUCH_FX] = updated.enableTouchEffects
+            p[Keys.ENABLE_HOLIDAY_EVENTS] = updated.enableHolidayEvents
+            p[Keys.AUTO_HOLIDAY] = updated.autoHoliday
+            p[Keys.MANUAL_HOLIDAY] = updated.manualHoliday.name
             p[Keys.PARTICLE_DENSITY] = updated.particleDensity.coerceIn(0.2f, 1f)
             p[Keys.QUALITY_PROFILE] = updated.qualityProfile.name
             p[Keys.ENABLE_SOUND] = updated.enableAmbientSound
@@ -227,6 +250,7 @@ class SettingsRepository(private val context: Context) {
             p[Keys.W_PRECIP] = w.precipitationMm
             p[Keys.W_CLOUD] = w.cloudCoverPercent
             p[Keys.W_WIND] = w.windSpeedKmh
+            p[Keys.W_WIND_DIR] = w.windDirectionDeg
             p[Keys.W_HUMID] = w.humidityPercent
             p[Keys.W_PRESSURE] = w.pressureHpa
             p[Keys.W_VIS] = w.visibilityKm

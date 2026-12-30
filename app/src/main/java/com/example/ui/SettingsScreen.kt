@@ -32,6 +32,7 @@ import androidx.compose.material.icons.outlined.LocationOn
 import androidx.compose.material.icons.outlined.MyLocation
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.rounded.Celebration
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
@@ -60,13 +61,13 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
-import androidx.core.content.ContextCompat
 import com.example.R
 import com.example.data.LocationHelper
 import com.example.data.SeasonAndTimeEngine
 import com.example.domain.CalendarModel
 import com.example.domain.CityOption
 import com.example.domain.Hemisphere
+import com.example.domain.HolidayEvent
 import com.example.domain.QualityProfile
 import com.example.domain.Season
 import com.example.domain.TemperatureUnit
@@ -94,6 +95,8 @@ fun SettingsScreen(
     onSelectTimeAuto: () -> Unit,
     onSelectTimePreset: (TimeOfDayPreset) -> Unit,
     onSetManualHour: (Float) -> Unit,
+    onSelectHoliday: (HolidayEvent?) -> Unit,
+    onLaunchFireworks: () -> Unit,
     onRefreshWeather: () -> Unit,
     onDeleteUserData: () -> Unit
 ) {
@@ -520,6 +523,67 @@ fun SettingsScreen(
                             { v -> onUpdateSettings { it.copy(enableShadows = v) } }, "settings_shadows_switch")
                         SettingSwitchRow("Глубина резкости", "Мягкая рамка миниатюры", settings.enableDepthBlur,
                             { v -> onUpdateSettings { it.copy(enableDepthBlur = v) } }, "settings_depth_switch")
+                        SettingSwitchRow("Параллакс 3D-макета", "Плавный сдвиг сцены при наклоне и свайпе", settings.enableParallax,
+                            { v -> onUpdateSettings { it.copy(enableParallax = v) } }, "settings_parallax_switch")
+                        SettingSwitchRow("Реакция на касания", "Искры, круги на воде, птицы и снежки", settings.enableTouchEffects,
+                            { v -> onUpdateSettings { it.copy(enableTouchEffects = v) } }, "settings_touch_fx_switch")
+                        SettingSwitchRow("Праздничные события", "Салюты, гирлянды, хоровод и подарки", settings.enableHolidayEvents,
+                            { v -> onUpdateSettings { it.copy(enableHolidayEvents = v) } }, "settings_holiday_switch")
+                        if (settings.enableHolidayEvents) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                FilterChip(
+                                    selected = settings.autoHoliday,
+                                    onClick = { onSelectHoliday(null) },
+                                    label = { Text("Авто (по дате)") },
+                                    colors = FilterChipDefaults.filterChipColors(
+                                        selectedContainerColor = HearthAmber,
+                                        selectedLabelColor = AlpineInk,
+                                        containerColor = GlassLight,
+                                        labelColor = SnowText
+                                    ),
+                                    modifier = Modifier.testTag("settings_holiday_auto_chip")
+                                )
+                                HolidayEvent.entries.forEach { holiday ->
+                                    val sel = !settings.autoHoliday && settings.manualHoliday == holiday
+                                    FilterChip(
+                                        selected = sel,
+                                        onClick = { onSelectHoliday(holiday) },
+                                        label = { Text(holiday.shortLabelRu) },
+                                        colors = FilterChipDefaults.filterChipColors(
+                                            selectedContainerColor = HearthAmber,
+                                            selectedLabelColor = AlpineInk,
+                                            containerColor = GlassLight,
+                                            labelColor = SnowText
+                                        ),
+                                        modifier = Modifier.testTag("settings_holiday_${holiday.name.lowercase()}_chip")
+                                    )
+                                }
+                            }
+                            Spacer(Modifier.height(6.dp))
+                            OutlinedButton(
+                                onClick = onLaunchFireworks,
+                                shape = RoundedCornerShape(14.dp),
+                                border = BorderStroke(1.dp, HearthAmber.copy(alpha = 0.65f)),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(48.dp)
+                                    .testTag("settings_launch_fireworks_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Celebration,
+                                    contentDescription = null,
+                                    tint = HearthAmber,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(Modifier.width(8.dp))
+                                Text("Запустить салют", color = SnowText)
+                            }
+                        }
                         Spacer(Modifier.height(6.dp))
                         Text(
                             text = "Плотность частиц: ${(settings.particleDensity * 100).roundToInt()}%",

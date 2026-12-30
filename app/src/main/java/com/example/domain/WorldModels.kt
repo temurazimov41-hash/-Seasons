@@ -117,6 +117,7 @@ data class WeatherData(
     val precipitationMm: Double,
     val cloudCoverPercent: Int,
     val windSpeedKmh: Double,
+    val windDirectionDeg: Double = 245.0,
     val humidityPercent: Int,
     val pressureHpa: Int,
     val visibilityKm: Double,
@@ -140,6 +141,7 @@ data class WeatherData(
             precipitationMm = 0.0,
             cloudCoverPercent = 0,
             windSpeedKmh = 0.0,
+            windDirectionDeg = 245.0,
             humidityPercent = 0,
             pressureHpa = 0,
             visibilityKm = 0.0,
@@ -174,6 +176,11 @@ data class UserSettings(
     val enableReflections: Boolean = true,
     val enableShadows: Boolean = true,
     val enableDepthBlur: Boolean = true,
+    val enableParallax: Boolean = true,
+    val enableTouchEffects: Boolean = true,
+    val enableHolidayEvents: Boolean = true,
+    val autoHoliday: Boolean = true,
+    val manualHoliday: HolidayEvent = HolidayEvent.NONE,
     val particleDensity: Float = 0.85f,
     val qualityProfile: QualityProfile = QualityProfile.STANDARD,
     val enableAmbientSound: Boolean = true,
@@ -193,7 +200,8 @@ data class EnvironmentState(
     val warmLampFactor: Float, // 0f (bright noon) .. 1f (night/dusk/overcast)
     val weather: WeatherData,
     val settings: UserSettings,
-    val batterySaverActive: Boolean = false
+    val batterySaverActive: Boolean = false,
+    val activeHoliday: HolidayEvent = HolidayEvent.NONE
 ) {
     fun seasonWeight(season: Season): Float = when {
         primarySeason == season && secondarySeason == season -> 1f

@@ -5,7 +5,9 @@ import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.RectF
+import com.example.data.SeasonAndTimeEngine
 import com.example.domain.EnvironmentState
+import com.example.domain.HolidayEvent
 import com.example.domain.Season
 import kotlin.math.PI
 import kotlin.math.atan2
@@ -18,8 +20,13 @@ enum class AgentState {
     IDLE, WALK, RUN, INTERACT, WORK, REST, REACT, SLEEP
 }
 
+enum class AgentPose {
+    IDLE, WALK, RUN, SKATE, TALK, BUILD_SNOWMAN,
+    BRUSH_SNOW, HOLD_HAT, WARM_HANDS, GREET, DRINK_CUP, FEED_BIRDS, SWEEP
+}
+
 enum class AgentRole {
-    VILLAGER, SEATED_VILLAGER, CHILD, FISHERMAN, DOG, BIRD, SQUIRREL, CYCLIST, SWIMMER
+    VILLAGER, SEATED_VILLAGER, CHILD, SKATER, FISHERMAN, DOG, BIRD, SQUIRREL, CYCLIST, SWIMMER
 }
 
 class WorldAgent(
@@ -32,6 +39,7 @@ class WorldAgent(
     var targetY: Float = y,
     var headingRad: Float = 0f,
     var state: AgentState = AgentState.IDLE,
+    var pose: AgentPose = AgentPose.IDLE,
     var stateTimer: Float = 1f,
     var animPhase: Float = 0f,
     var baseSpeed: Float = 0.035f,
@@ -39,7 +47,11 @@ class WorldAgent(
     var prevNodeIdx: Int = -1,
     var altitude: Float = 0f,
     var actionProgress: Float = 0f,
-    var carryItem: Boolean = false
+    var carryItem: Boolean = false,
+    val appearance: VillagerAppearance = VillagerGenerator.generate(id, role, variant),
+    var microEvent: MicroEventType = MicroEventType.NONE,
+    var microEventTimer: Float = 0f,
+    var microEventCooldown: Float = 5f + (id % 5) * 2.1f
 )
 
 data class SnowballProjectile(
@@ -60,21 +72,45 @@ data class Footprint(
     var isPaw: Boolean = false
 )
 
+private data class SkateTrail(
+    var active: Boolean = false,
+    var x1: Float = 0f,
+    var y1: Float = 0f,
+    var x2: Float = 0f,
+    var y2: Float = 0f,
+    var age: Float = 0f
+)
+
 /**
- * Finite State Machine driving a lively community of ~35 miniature 3/4 isometric figurines
+ * Finite State Machine driving a lively community of ~37 miniature 3/4 isometric figurines
  * matched to the exact camera elevation (~50°) and bench/door scale of the diorama.
  */
 class CharacterSystem(private val rng: Random = Random(42)) {
 
     val agents: MutableList<WorldAgent> = mutableListOf()
+    private val figurines = FigurinesRenderer()
     private val snowballs = Array(6) { SnowballProjectile() }
     private val footprints = Array(130) { Footprint() }
+    private val skateTrails = Array(90) { SkateTrail() }
     private var footprintCursor = 0
     private var footprintSpawnAccum = 0f
+    private var skateTrailCursor = 0
+    private var skateTrailAccum = 0f
+    private val skaterPrevX = FloatArray(2) { -1f }
+    private val skaterPrevY = FloatArray(2) { -1f }
     var snowmanGrowth: Float = 0.85f
     private var elapsedSec = 0f
     private var dynamicShadowOffsetX = 3.5f
     private var dynamicShadowAlpha = 88
+    private var dynamicLampFactor = 0f
+    private var dynamicRimColor = Color.argb(0, 255, 255, 255)
+    private var currentHoliday = HolidayEvent.NONE
+    private var feedingActive = false
+    private var feedingX = 0.62f
+    private var feedingY = 0.50f
+    private val agentsBuffer = ArrayList<WorldAgent>(48)
+    private var windDriftXNow = 0.6f
+    private var windStrengthNow = 0.15f
 
     // Reusable drawing primitives (zero allocation in render loop)
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
@@ -87,28 +123,55 @@ class CharacterSystem(private val rng: Random = Random(42)) {
     private val oval = RectF()
 
     init {
-        // 8 strolling villagers spread evenly across the entire cobblestone path loop
-        val villagerNodes = listOf(1, 3, 5, 8, 10, 11, 13, 16)
+        // 8 strolling villagers: #0 walks a dog on a leash, #5 & #6 chat outside cottage 1, #3 & #7 carry lanterns
+        val villagerNodes = listOf(6, 3, 5, 8, 10, 11, 11, 16)
         villagerNodes.forEachIndexed { idx, node ->
             val p = WorldMap.pathNodes[node]
             val neighbors = WorldMap.pathEdges[node].orEmpty()
             val next = neighbors.firstOrNull() ?: node
             val target = WorldMap.pathNodes[next]
+            val isTalkingPair = idx == 5 || idx == 6
+            val startX = when (idx) {
+                5 -> 0.562f
+                6 -> 0.598f
+                else -> p.x
+            }
+            val startY = when (idx) {
+                5 -> 0.415f
+                6 -> 0.418f
+                else -> p.y
+            }
             agents += WorldAgent(
                 id = idx,
                 role = AgentRole.VILLAGER,
                 variant = idx,
-                x = p.x,
-                y = p.y,
-                targetX = target.x,
-                targetY = target.y,
-                state = if (idx % 3 == 1) AgentState.IDLE else AgentState.WALK,
+                x = startX,
+                y = startY,
+                targetX = if (isTalkingPair) startX else target.x,
+                targetY = if (isTalkingPair) startY else target.y,
+                headingRad = when (idx) {
+                    5 -> 0.08f
+                    6 -> PI.toFloat() - 0.08f
+                    else -> 0f
+                },
+                state = when {
+                    isTalkingPair -> AgentState.INTERACT
+                    idx == 0 -> AgentState.WALK
+                    idx % 3 == 1 -> AgentState.IDLE
+                    else -> AgentState.WALK
+                },
+                pose = when {
+                    isTalkingPair -> AgentPose.TALK
+                    idx == 0 -> AgentPose.WALK
+                    idx % 3 == 1 -> AgentPose.IDLE
+                    else -> AgentPose.WALK
+                },
                 stateTimer = 0.8f + rng.nextFloat() * 3.5f,
                 animPhase = rng.nextFloat() * 6.28f,
                 baseSpeed = 0.025f + rng.nextFloat() * 0.011f,
                 nodeIdx = next,
                 prevNodeIdx = node,
-                carryItem = idx % 3 == 0
+                carryItem = (idx == 3 || idx == 7)
             )
         }
 
@@ -122,29 +185,66 @@ class CharacterSystem(private val rng: Random = Random(42)) {
                 y = bench.y + 0.004f,
                 headingRad = if (idx == 2) -2.2f else 0.8f,
                 state = AgentState.REST,
+                pose = AgentPose.IDLE,
                 stateTimer = 999f,
                 animPhase = idx * 1.4f
             )
         }
 
-        // 6 lively children playing across the entire fenced playground clearing
+        // 6 lively children: #2 builds the snowman, #4 plays right around the central pine
         WorldMap.childPlaySpots.forEachIndexed { idx, spot ->
+            val startX = when (idx) {
+                2 -> WorldMap.snowmanSpot.x - 0.031f
+                4 -> WorldMap.centralPine.x + 0.036f
+                else -> spot.x
+            }
+            val startY = when (idx) {
+                2 -> WorldMap.snowmanSpot.y + 0.008f
+                4 -> WorldMap.centralPine.y + 0.020f
+                else -> spot.y
+            }
             agents += WorldAgent(
                 id = 10 + idx,
                 role = AgentRole.CHILD,
                 variant = idx,
-                x = spot.x,
-                y = spot.y,
-                targetX = spot.x,
-                targetY = spot.y,
-                state = when (idx % 3) {
-                    0 -> AgentState.INTERACT
-                    1 -> AgentState.RUN
-                    else -> AgentState.WORK
+                x = startX,
+                y = startY,
+                targetX = startX,
+                targetY = startY,
+                headingRad = if (idx == 2) 0.25f else 0f,
+                state = when (idx) {
+                    2 -> AgentState.WORK
+                    4 -> AgentState.RUN
+                    else -> when (idx % 3) {
+                        0 -> AgentState.INTERACT
+                        1 -> AgentState.RUN
+                        else -> AgentState.WORK
+                    }
+                },
+                pose = when (idx) {
+                    2 -> AgentPose.BUILD_SNOWMAN
+                    4 -> AgentPose.RUN
+                    else -> AgentPose.IDLE
                 },
                 stateTimer = 0.6f + rng.nextFloat() * 2.4f,
                 animPhase = rng.nextFloat() * 6.28f,
                 baseSpeed = 0.044f + rng.nextFloat() * 0.014f
+            )
+        }
+
+        // 2 graceful ice skaters gliding on the frozen lake in WINTER
+        for (idx in 0 until 2) {
+            agents += WorldAgent(
+                id = 60 + idx,
+                role = AgentRole.SKATER,
+                variant = idx + 1,
+                x = 0.215f + (if (idx == 0) -0.055f else 0.055f),
+                y = 0.610f + (if (idx == 0) -0.022f else 0.022f),
+                state = AgentState.WALK,
+                pose = AgentPose.SKATE,
+                stateTimer = 4f,
+                animPhase = idx * 2.8f,
+                baseSpeed = 0.052f + idx * 0.008f
             )
         }
 
@@ -246,10 +346,21 @@ class CharacterSystem(private val rng: Random = Random(42)) {
         val clampedDt = dt.coerceIn(0f, 0.1f)
         elapsedSec += clampedDt
         footprintSpawnAccum += clampedDt
+        skateTrailAccum += clampedDt
 
         val season = env.primarySeason
-        val isNight = env.nightFactor > 0.78f
-        val rainNow = env.weather.condition.hasRain
+        val holiday = env.activeHoliday
+        currentHoliday = holiday
+        val isCelebrating = holiday != HolidayEvent.NONE
+        val nightFactor = env.nightFactor
+        val isNight = nightFactor > 0.78f && !isCelebrating
+        val rainNow = env.weather.condition.hasRain && env.settings.enableRain
+        val snowNow = env.weather.condition.hasSnow && env.settings.enableSnow
+        val stormNow = env.weather.condition == com.example.domain.WeatherCondition.STORM
+        val tempC = env.weather.temperatureC.toFloat()
+        windDriftXNow = SeasonAndTimeEngine.computeWindDriftX(env.weather.windDirectionDeg)
+        windStrengthNow = (env.weather.windSpeedKmh / 28.0).toFloat().coerceIn(0f, 1.25f)
+        feedingActive = false
 
         for (sb in snowballs) {
             if (!sb.active) continue
@@ -263,26 +374,183 @@ class CharacterSystem(private val rng: Random = Random(42)) {
             if (fp.age > 16f) fp.active = false
         }
 
+        for (tr in skateTrails) {
+            if (!tr.active) continue
+            tr.age += clampedDt
+            if (tr.age > 5.5f) tr.active = false
+        }
+
         for (a in agents) {
-            a.animPhase += clampedDt * (if (a.state == AgentState.RUN) 9.8f else 6.0f)
+            val animSpeed = when {
+                a.role == AgentRole.SKATER -> 5.4f
+                isCelebrating && (a.role == AgentRole.VILLAGER || a.role == AgentRole.CHILD) -> 8.2f
+                a.state == AgentState.RUN -> 9.8f
+                else -> 6.0f * a.appearance.personality.speedFactor
+            }
+            a.animPhase += clampedDt * animSpeed
             a.stateTimer -= clampedDt
+            a.microEventCooldown = (a.microEventCooldown - clampedDt).coerceAtLeast(0f)
 
             when (a.role) {
-                AgentRole.VILLAGER -> updateVillager(a, clampedDt, isNight, season, rainNow, env.weather.condition == com.example.domain.WeatherCondition.STORM)
-                AgentRole.SEATED_VILLAGER -> a.state = if (isNight && a.variant % 2 == 0) AgentState.SLEEP else AgentState.REST
-                AgentRole.CHILD -> updateChild(a, clampedDt, isNight, season)
-                AgentRole.FISHERMAN -> updateFisherman(a, clampedDt, isNight, season)
+                AgentRole.VILLAGER -> {
+                    val personalNight = nightFactor > a.appearance.personality.nightSleepThreshold && !isCelebrating
+                    updateVillager(a, clampedDt, personalNight, season, rainNow, snowNow, stormNow, windStrengthNow, tempC, holiday)
+                }
+                AgentRole.SEATED_VILLAGER -> {
+                    val personalNight = nightFactor > a.appearance.personality.nightSleepThreshold && !isCelebrating
+                    a.state = if (personalNight && a.variant % 2 == 0) AgentState.SLEEP else AgentState.REST
+                    if (a.state == AgentState.REST) {
+                        if (a.microEvent == MicroEventType.DRINK_WARM_CUP) {
+                            a.microEventTimer -= clampedDt
+                            a.pose = AgentPose.DRINK_CUP
+                            if (a.microEventTimer <= 0f) {
+                                a.microEvent = MicroEventType.NONE
+                                a.pose = AgentPose.IDLE
+                                a.microEventCooldown = 14f + rng.nextFloat() * 12f
+                            }
+                        } else {
+                            a.pose = AgentPose.IDLE
+                            val coolWeather = season == Season.WINTER || season == Season.AUTUMN || tempC < 12f
+                            if (coolWeather && !rainNow && a.microEventCooldown <= 0f && rng.nextFloat() < clampedDt * 0.25f) {
+                                a.microEvent = MicroEventType.DRINK_WARM_CUP
+                                a.microEventTimer = 5.5f + rng.nextFloat() * 4.5f
+                                a.pose = AgentPose.DRINK_CUP
+                            }
+                        }
+                    }
+                }
+                AgentRole.CHILD -> updateChild(a, clampedDt, isNight, season, holiday)
+                AgentRole.SKATER -> updateSkater(a, clampedDt, nightFactor > 0.78f && !isCelebrating, season)
+                AgentRole.FISHERMAN -> updateFisherman(a, clampedDt, nightFactor > 0.78f, season)
                 AgentRole.DOG -> updateDog(a, clampedDt, isNight, season)
-                AgentRole.CYCLIST -> updateCyclist(a, clampedDt, season, rainNow, isNight)
-                AgentRole.SWIMMER -> updateSwimmer(a, clampedDt, season, isNight)
+                AgentRole.CYCLIST -> updateCyclist(a, clampedDt, season, rainNow, nightFactor > 0.78f)
+                AgentRole.SWIMMER -> updateSwimmer(a, clampedDt, season, nightFactor > 0.78f)
                 AgentRole.BIRD -> updateBird(a, clampedDt, season)
-                AgentRole.SQUIRREL -> updateSquirrel(a, clampedDt, isNight)
+                AgentRole.SQUIRREL -> updateSquirrel(a, clampedDt, nightFactor > 0.78f)
             }
         }
+
+        if (skateTrailAccum > 0.08f) {
+            skateTrailAccum = 0f
+        }
+        if (footprintSpawnAccum > 0.28f) {
+            footprintSpawnAccum = 0f
+        }
+
+        // Steering separation pass: prevents villagers, children, and dogs from overlapping identically
+        applyGroundSeparation(clampedDt)
 
         if (season == Season.WINTER) {
             snowmanGrowth = (snowmanGrowth + clampedDt * 0.004f).coerceIn(0.8f, 1.08f)
         }
+    }
+
+    /**
+     * Gentle boids-inspired separation steering between ground mobile agents.
+     */
+    private fun applyGroundSeparation(dt: Float) {
+        val minSep = 0.032f
+        val minSepSq = minSep * minSep
+        for (i in agents.indices) {
+            val a = agents[i]
+            if (a.state == AgentState.SLEEP ||
+                a.pose == AgentPose.TALK ||
+                a.pose == AgentPose.BUILD_SNOWMAN ||
+                a.microEvent != MicroEventType.NONE ||
+                (a.role == AgentRole.DOG && a.id == 30) ||
+                (a.role != AgentRole.VILLAGER && a.role != AgentRole.CHILD && a.role != AgentRole.DOG)
+            ) continue
+            var pushX = 0f
+            var pushY = 0f
+            for (j in agents.indices) {
+                if (i == j) continue
+                val b = agents[j]
+                if (b.state == AgentState.SLEEP ||
+                    b.pose == AgentPose.TALK ||
+                    b.pose == AgentPose.BUILD_SNOWMAN ||
+                    b.microEvent != MicroEventType.NONE ||
+                    (b.role == AgentRole.DOG && b.id == 30) ||
+                    (b.role != AgentRole.VILLAGER && b.role != AgentRole.CHILD && b.role != AgentRole.DOG)
+                ) continue
+                val dx = a.x - b.x
+                val dy = a.y - b.y
+                val dSq = dx * dx + dy * dy
+                if (dSq in 0.000001f..minSepSq) {
+                    val d = sqrt(dSq)
+                    val strength = (minSep - d) / minSep
+                    pushX += (dx / d) * strength
+                    pushY += (dy / d) * strength
+                }
+            }
+            if (pushX != 0f || pushY != 0f) {
+                a.x = (a.x + pushX * dt * 0.022f).coerceIn(0.05f, 0.95f)
+                a.y = (a.y + pushY * dt * 0.018f).coerceIn(0.18f, 0.96f)
+            }
+        }
+    }
+
+    /**
+     * Handles user taps on the diorama: startles nearby birds into a flock, launches a winter
+     * snowball volley when tapping near children, triggers a fish bite, or pauses villagers.
+     */
+    fun triggerTapInteraction(nx: Float, ny: Float, env: EnvironmentState): Boolean {
+        var reacted = false
+        for (a in agents) {
+            val dx = a.x - nx
+            val dy = a.y - ny
+            val distSq = dx * dx + dy * dy
+            when (a.role) {
+                AgentRole.BIRD -> {
+                    if (distSq < 0.028f) {
+                        val away = atan2(dy, dx) + (rng.nextFloat() - 0.5f) * 0.6f
+                        a.targetX = (a.x + cos(away) * 0.28f).coerceIn(0.06f, 0.94f)
+                        a.targetY = (a.y + sin(away) * 0.22f).coerceIn(0.12f, 0.88f)
+                        a.state = AgentState.RUN
+                        a.altitude = a.altitude.coerceAtLeast(0.35f)
+                        a.stateTimer = 3.5f
+                        reacted = true
+                    }
+                }
+                AgentRole.CHILD -> {
+                    if (distSq < 0.020f && a.state != AgentState.SLEEP && env.primarySeason == Season.WINTER) {
+                        val other = agents.firstOrNull {
+                            it.role == AgentRole.CHILD && it.id != a.id && it.state != AgentState.SLEEP
+                        }
+                        if (other != null) {
+                            launchSnowball(a.x, a.y - 0.014f, other.x, other.y - 0.012f)
+                            a.state = AgentState.INTERACT
+                            a.stateTimer = 2.0f
+                            reacted = true
+                        }
+                    }
+                }
+                AgentRole.FISHERMAN -> {
+                    if (distSq < 0.020f && a.state != AgentState.SLEEP) {
+                        a.state = AgentState.REACT
+                        a.actionProgress = 0f
+                        a.stateTimer = 2.6f
+                        reacted = true
+                    }
+                }
+                AgentRole.SKATER -> {
+                    if (distSq < 0.024f && a.state != AgentState.SLEEP) {
+                        a.state = AgentState.REACT
+                        a.stateTimer = 1.8f
+                        reacted = true
+                    }
+                }
+                AgentRole.VILLAGER -> {
+                    if (distSq < 0.014f && a.state == AgentState.WALK && a.pose != AgentPose.TALK) {
+                        a.state = AgentState.IDLE
+                        a.pose = AgentPose.IDLE
+                        a.stateTimer = 1.6f
+                        reacted = true
+                    }
+                }
+                else -> Unit
+            }
+        }
+        return reacted
     }
 
     private fun updateVillager(
@@ -291,40 +559,140 @@ class CharacterSystem(private val rng: Random = Random(42)) {
         isNight: Boolean,
         season: Season,
         rainNow: Boolean,
-        stormNow: Boolean
+        snowNow: Boolean,
+        stormNow: Boolean,
+        windStrength: Float,
+        tempC: Float,
+        holiday: HolidayEvent
     ) {
-        if (isNight && a.variant % 3 == 0) {
+        val persona = a.appearance.personality
+        if (isNight && persona != VillagerPersonality.SOCIALIZER && a.id != 3 && a.id != 7) {
             a.state = AgentState.SLEEP
+            a.microEvent = MicroEventType.NONE
             return
         }
-        val speedScale = when {
-            stormNow -> 1.55f
-            rainNow -> 1.28f
+        // Storytelling scene: two neighbors chatting outside cottage 1 with gestures & speech dots
+        if ((a.variant == 5 || a.variant == 6) && !stormNow) {
+            val anchorX = if (a.variant == 5) 0.562f else 0.598f
+            val anchorY = if (a.variant == 5) 0.415f else 0.418f
+            val arrived = moveToward(a, anchorX, anchorY, 0.032f, dt)
+            if (arrived) {
+                a.headingRad = if (a.variant == 5) 0.08f else PI.toFloat() - 0.08f
+                a.state = AgentState.INTERACT
+                a.pose = AgentPose.TALK
+            } else {
+                a.state = AgentState.WALK
+                a.pose = AgentPose.WALK
+            }
+            return
+        }
+        // Joyful circle dance ("хоровод") on the open central plaza during festive holidays!
+        if (holiday != HolidayEvent.NONE && a.variant < 5 && !stormNow) {
+            a.microEvent = MicroEventType.NONE
+            val plazaX = 0.655f
+            val plazaY = 0.462f
+            val ang = elapsedSec * (if (holiday.isCircleDanceHoliday) 0.75f else 0.25f) + (a.variant / 5f) * (2f * PI.toFloat())
+            val rx = if (holiday.isCircleDanceHoliday) 0.052f else 0.068f
+            val ry = if (holiday.isCircleDanceHoliday) 0.028f else 0.036f
+            val tx = plazaX + cos(ang) * rx
+            val ty = plazaY + sin(ang) * ry
+            val arrived = moveToward(a, tx, ty, if (holiday.isCircleDanceHoliday) 0.044f else 0.036f, dt)
+            if (arrived && !holiday.isCircleDanceHoliday) {
+                a.state = AgentState.REACT
+                a.pose = AgentPose.IDLE
+                a.headingRad = atan2(WorldMap.centralPine.y - a.y, WorldMap.centralPine.x - a.x)
+            } else {
+                a.state = if (holiday.isCircleDanceHoliday) AgentState.INTERACT else AgentState.WALK
+                a.pose = AgentPose.WALK
+            }
+            return
+        }
+
+        // Active autonomous micro-event or weather reaction pose!
+        if (a.microEvent != MicroEventType.NONE && a.state != AgentState.SLEEP) {
+            a.microEventTimer -= dt
+            a.pose = when (a.microEvent) {
+                MicroEventType.GREET_NEIGHBOR -> AgentPose.GREET
+                MicroEventType.DRINK_WARM_CUP -> AgentPose.DRINK_CUP
+                MicroEventType.FEED_BIRDS -> {
+                    feedingActive = true
+                    feedingX = a.x + cos(a.headingRad) * 0.028f
+                    feedingY = a.y + sin(a.headingRad) * 0.020f
+                    AgentPose.FEED_BIRDS
+                }
+                MicroEventType.WARM_HANDS_LAMP -> AgentPose.WARM_HANDS
+                MicroEventType.BRUSH_SNOW -> AgentPose.BRUSH_SNOW
+                MicroEventType.HOLD_HAT_WIND -> AgentPose.HOLD_HAT
+                MicroEventType.SWEEP_PORCH -> AgentPose.SWEEP
+                MicroEventType.NONE -> AgentPose.IDLE
+            }
+            if (a.microEventTimer <= 0f) {
+                a.microEvent = MicroEventType.NONE
+                a.microEventCooldown = 7f + rng.nextFloat() * 10f
+                a.state = AgentState.WALK
+                a.pose = AgentPose.WALK
+            }
+            return
+        }
+
+        // Homebody villagers hurry to shelter near cottage porches during heavy rain or storm
+        val shelterMode = (rainNow || stormNow) && persona.shelterOnRain && a.id != 0
+        val headwindFactor = if (windStrength > 0.45f && cos(a.headingRad) * windDriftXNow < -0.25f) 0.82f else 1.0f
+        val speedScale = persona.speedFactor * headwindFactor * when {
+            stormNow -> 1.50f
+            rainNow -> 1.24f
+            holiday != HolidayEvent.NONE -> 1.15f
             else -> 1f
         }
+
         when (a.state) {
             AgentState.SLEEP -> {
                 if (!isNight) {
                     a.state = AgentState.WALK
+                    a.pose = AgentPose.WALK
                     pickNextPathNode(a)
                     a.stateTimer = 3f
                 }
             }
             AgentState.IDLE, AgentState.REST, AgentState.WORK -> {
+                a.pose = AgentPose.IDLE
                 if (a.stateTimer <= 0f) {
                     a.state = AgentState.WALK
-                    pickNextPathNode(a)
+                    a.pose = AgentPose.WALK
+                    if (shelterMode) {
+                        val shelterNode = shelterNodes[a.variant % shelterNodes.size]
+                        a.nodeIdx = shelterNode
+                        val pt = WorldMap.pathNodes[shelterNode]
+                        a.targetX = pt.x
+                        a.targetY = pt.y
+                    } else {
+                        pickNextPathNode(a)
+                    }
                     a.stateTimer = 4f
                 }
             }
             AgentState.WALK, AgentState.RUN, AgentState.INTERACT, AgentState.REACT -> {
+                a.pose = if (stormNow) AgentPose.RUN else AgentPose.WALK
                 val arrived = moveToward(a, a.targetX, a.targetY, a.baseSpeed * speedScale, dt)
                 if (season == Season.WINTER && footprintSpawnAccum > 0.25f) {
                     spawnFootprint(a.x, a.y, a.headingRad, isPaw = false)
                 }
+
+                // Autonomous micro-events while strolling!
+                if (a.microEventCooldown <= 0f && a.id != 0) {
+                    if (tryStartMicroEvent(a, dt, season, rainNow, snowNow, windStrength, tempC)) {
+                        return
+                    }
+                }
+
                 if (arrived) {
-                    if (rng.nextFloat() < 0.30f && !rainNow) {
+                    if (shelterMode && a.nodeIdx in shelterNodes) {
                         a.state = AgentState.IDLE
+                        a.pose = AgentPose.IDLE
+                        a.stateTimer = 4.5f + rng.nextFloat() * 4f
+                    } else if (rng.nextFloat() < persona.pauseChance && !rainNow) {
+                        a.state = AgentState.IDLE
+                        a.pose = AgentPose.IDLE
                         a.stateTimer = 1.6f + rng.nextFloat() * 3.8f
                     } else {
                         pickNextPathNode(a)
@@ -334,27 +702,155 @@ class CharacterSystem(private val rng: Random = Random(42)) {
         }
     }
 
-    private fun updateChild(a: WorldAgent, dt: Float, isNight: Boolean, season: Season) {
+    private fun tryStartMicroEvent(
+        a: WorldAgent,
+        dt: Float,
+        season: Season,
+        rainNow: Boolean,
+        snowNow: Boolean,
+        windStrength: Float,
+        tempC: Float
+    ): Boolean {
+        val persona = a.appearance.personality
+        // 1. Strong wind reaction: hold hat while bracing against gusts
+        if (windStrength > 0.56f && !rainNow && rng.nextFloat() < dt * 0.48f) {
+            a.microEvent = MicroEventType.HOLD_HAT_WIND
+            a.microEventTimer = 2.4f + rng.nextFloat() * 1.6f
+            a.pose = AgentPose.HOLD_HAT
+            return true
+        }
+        // 2. Heavy snow reaction: stop briefly to brush snow off shoulders
+        if (snowNow && season == Season.WINTER && rng.nextFloat() < dt * 0.34f) {
+            a.microEvent = MicroEventType.BRUSH_SNOW
+            a.microEventTimer = 2.5f + rng.nextFloat() * 1.5f
+            a.pose = AgentPose.BRUSH_SNOW
+            return true
+        }
+        // 3. Socializers & neighbors stop to greet passing villagers!
+        if (!rainNow && rng.nextFloat() < dt * persona.socialChance * 0.95f) {
+            val neighbor = agents.firstOrNull {
+                it.role == AgentRole.VILLAGER && it.id != a.id && it.id != 0 &&
+                    it.state != AgentState.SLEEP && it.microEvent == MicroEventType.NONE &&
+                    it.pose != AgentPose.TALK &&
+                    ((it.x - a.x) * (it.x - a.x) + (it.y - a.y) * (it.y - a.y)) < 0.0042f
+            }
+            if (neighbor != null) {
+                a.microEvent = MicroEventType.GREET_NEIGHBOR
+                a.microEventTimer = 2.8f
+                a.headingRad = atan2(neighbor.y - a.y, neighbor.x - a.x)
+                a.pose = AgentPose.GREET
+                neighbor.microEvent = MicroEventType.GREET_NEIGHBOR
+                neighbor.microEventTimer = 2.8f
+                neighbor.headingRad = atan2(a.y - neighbor.y, a.x - neighbor.x)
+                neighbor.pose = AgentPose.GREET
+                return true
+            }
+        }
+        // 4. Cold evening/night near a glowing streetlamp: warm hands under the lamp!
+        if ((season == Season.WINTER || tempC < 3f) && dynamicLampFactor > 0.45f && !rainNow) {
+            val nearLamp = WorldMap.streetLamps.any {
+                ((it.x - a.x) * (it.x - a.x) + (it.y - a.y) * (it.y - a.y)) < 0.0048f
+            }
+            if (nearLamp && rng.nextFloat() < dt * 0.42f) {
+                a.microEvent = MicroEventType.WARM_HANDS_LAMP
+                a.microEventTimer = 3.8f + rng.nextFloat() * 2.5f
+                a.pose = AgentPose.WARM_HANDS
+                return true
+            }
+        }
+        // 5. Caretaker feeds birds on the plaza or sweeps cottage porch!
+        if (persona == VillagerPersonality.CARETAKER && !rainNow) {
+            val nearPlaza = ((a.x - 0.62f) * (a.x - 0.62f) + (a.y - 0.50f) * (a.y - 0.50f)) < 0.012f
+            if (nearPlaza && rng.nextFloat() < dt * 0.42f) {
+                a.microEvent = MicroEventType.FEED_BIRDS
+                a.microEventTimer = 5.0f
+                a.pose = AgentPose.FEED_BIRDS
+                return true
+            }
+            val nearPorch = a.nodeIdx in porchNodes
+            if (nearPorch && (season == Season.AUTUMN || season == Season.WINTER) && rng.nextFloat() < dt * 0.36f) {
+                a.microEvent = MicroEventType.SWEEP_PORCH
+                a.microEventTimer = 4.6f
+                a.pose = AgentPose.SWEEP
+                return true
+            }
+        }
+        // 6. Stroller pauses to enjoy a warm steaming cup of cocoa/tea
+        if (persona == VillagerPersonality.STROLLER && !rainNow && (season == Season.WINTER || season == Season.AUTUMN || tempC < 10f)) {
+            if (rng.nextFloat() < dt * 0.28f) {
+                a.microEvent = MicroEventType.DRINK_WARM_CUP
+                a.microEventTimer = 4.2f
+                a.pose = AgentPose.DRINK_CUP
+                return true
+            }
+        }
+        return false
+    }
+
+    private fun updateChild(a: WorldAgent, dt: Float, isNight: Boolean, season: Season, holiday: HolidayEvent) {
         if (isNight) {
             a.state = AgentState.SLEEP
             return
         }
         if (a.state == AgentState.SLEEP) {
             a.state = AgentState.INTERACT
+            a.pose = AgentPose.IDLE
             a.stateTimer = 1.5f
         }
+        // Storytelling scene: child #2 builds the snowman in Winter!
+        if (a.variant == 2 && season == Season.WINTER) {
+            val buildX = WorldMap.snowmanSpot.x - 0.031f
+            val buildY = WorldMap.snowmanSpot.y + 0.008f
+            val arrived = moveToward(a, buildX, buildY, a.baseSpeed * 0.9f, dt)
+            if (arrived) {
+                a.headingRad = atan2(WorldMap.snowmanSpot.y - a.y, WorldMap.snowmanSpot.x - a.x)
+                a.state = AgentState.WORK
+                a.pose = AgentPose.BUILD_SNOWMAN
+            } else {
+                a.state = AgentState.WALK
+                a.pose = AgentPose.WALK
+            }
+            return
+        }
+        // Storytelling scene: child #4 playfully circles around the central pine!
+        if (a.variant == 4) {
+            val cx = WorldMap.centralPine.x
+            val cy = WorldMap.centralPine.y + 0.020f
+            val ang = elapsedSec * 1.15f + 0.7f
+            val tx = cx + cos(ang) * 0.036f
+            val ty = cy + sin(ang) * 0.022f
+            moveToward(a, tx, ty, a.baseSpeed * 1.12f, dt)
+            a.state = AgentState.RUN
+            a.pose = AgentPose.RUN
+            if (season == Season.WINTER && footprintSpawnAccum > 0.28f) {
+                spawnFootprint(a.x, a.y, a.headingRad, isPaw = false)
+            }
+            return
+        }
+
         val spot = WorldMap.childPlaySpots[a.variant % WorldMap.childPlaySpots.size]
         if (a.stateTimer <= 0f) {
             val roll = rng.nextFloat()
             when {
+                holiday != HolidayEvent.NONE && roll < 0.55f -> {
+                    // Children excitedly run and jump around the plaza edge watching fireworks!
+                    a.state = AgentState.REACT
+                    a.pose = AgentPose.RUN
+                    val ang = a.variant * 1.1f + rng.nextFloat() * 0.8f
+                    a.targetX = (0.66f + cos(ang) * 0.08f).coerceIn(0.54f, 0.82f)
+                    a.targetY = (0.48f + sin(ang) * 0.045f + if (a.variant % 2 == 0) 0.25f else 0f).coerceIn(0.43f, 0.86f)
+                    a.stateTimer = 1.6f + rng.nextFloat() * 1.8f
+                }
                 roll < 0.38f -> {
                     a.state = AgentState.RUN
+                    a.pose = AgentPose.RUN
                     a.targetX = (spot.x + (rng.nextFloat() - 0.5f) * 0.14f).coerceIn(0.54f, 0.85f)
                     a.targetY = (spot.y + (rng.nextFloat() - 0.5f) * 0.10f).coerceIn(0.73f, 0.90f)
                     a.stateTimer = 1.8f + rng.nextFloat() * 2.2f
                 }
                 roll < 0.78f -> {
                     a.state = AgentState.INTERACT
+                    a.pose = AgentPose.IDLE
                     a.stateTimer = 1.8f + rng.nextFloat() * 2.4f
                     if (season == Season.WINTER) {
                         val other = agents.firstOrNull {
@@ -367,15 +863,78 @@ class CharacterSystem(private val rng: Random = Random(42)) {
                     }
                 }
                 else -> {
-                    a.state = AgentState.WORK
-                    a.targetX = WorldMap.snowmanSpot.x + (rng.nextFloat() - 0.5f) * 0.06f
-                    a.targetY = WorldMap.snowmanSpot.y + (rng.nextFloat() - 0.5f) * 0.04f
+                    if (season == Season.WINTER) {
+                        a.state = AgentState.WORK
+                        a.pose = AgentPose.BUILD_SNOWMAN
+                        a.targetX = WorldMap.snowmanSpot.x + (rng.nextFloat() - 0.5f) * 0.06f
+                        a.targetY = WorldMap.snowmanSpot.y + (rng.nextFloat() - 0.5f) * 0.04f
+                    } else if (season == Season.AUTUMN && WorldMap.autumnLeafPiles.isNotEmpty()) {
+                        val pile = WorldMap.autumnLeafPiles[a.variant % WorldMap.autumnLeafPiles.size]
+                        a.state = AgentState.RUN
+                        a.pose = AgentPose.RUN
+                        a.targetX = pile.x + (rng.nextFloat() - 0.5f) * 0.04f
+                        a.targetY = pile.y + (rng.nextFloat() - 0.5f) * 0.03f
+                    } else if (season == Season.SUMMER) {
+                        a.state = AgentState.RUN
+                        a.pose = AgentPose.RUN
+                        a.targetX = WorldMap.summerPicnicSpot.x + (rng.nextFloat() - 0.5f) * 0.07f
+                        a.targetY = WorldMap.summerPicnicSpot.y + (rng.nextFloat() - 0.5f) * 0.05f
+                    } else {
+                        a.state = AgentState.RUN
+                        a.pose = AgentPose.RUN
+                        a.targetX = spot.x + (rng.nextFloat() - 0.5f) * 0.09f
+                        a.targetY = spot.y + (rng.nextFloat() - 0.5f) * 0.06f
+                    }
                     a.stateTimer = 2.6f + rng.nextFloat() * 2.8f
                 }
             }
         }
-        if (a.state == AgentState.RUN || a.state == AgentState.WORK) {
-            moveToward(a, a.targetX, a.targetY, a.baseSpeed, dt)
+        if (a.state == AgentState.RUN || a.state == AgentState.WORK || a.state == AgentState.REACT) {
+            moveToward(a, a.targetX, a.targetY, a.baseSpeed * (if (holiday != HolidayEvent.NONE) 1.25f else 1f), dt)
+        }
+    }
+
+    private fun updateSkater(a: WorldAgent, dt: Float, isNight: Boolean, season: Season) {
+        val idx = (a.id - 60).coerceIn(0, 1)
+        if (season != Season.WINTER || isNight) {
+            a.state = AgentState.SLEEP
+            skaterPrevX[idx] = -1f
+            return
+        }
+        val isTwirling = a.state == AgentState.REACT && a.stateTimer > 0f
+        a.state = if (isTwirling) AgentState.REACT else AgentState.WALK
+        a.pose = AgentPose.SKATE
+
+        val speed = if (idx == 0) 0.58f else -0.46f
+        val phase = elapsedSec * speed + idx * PI.toFloat()
+        // Smooth figure-8 / sweeping ellipse safely inside the frozen lake open ice
+        val tx = 0.212f + sin(phase) * (if (idx == 0) 0.088f else 0.072f)
+        val ty = 0.608f + sin(phase * (if (idx == 0) 2f else 1f)) * (if (idx == 0) 0.042f else 0.056f) +
+            (if (idx == 1) cos(phase) * 0.018f else 0f)
+
+        val dx = tx - a.x
+        val dy = ty - a.y
+        if (dx * dx + dy * dy > 0.000001f) {
+            a.headingRad = if (isTwirling) a.headingRad + dt * 11f else atan2(dy, dx)
+        }
+        a.x = tx.coerceIn(0.11f, 0.32f)
+        a.y = ty.coerceIn(0.53f, 0.69f)
+
+        if (skateTrailAccum > 0.07f) {
+            val px = skaterPrevX[idx]
+            val py = skaterPrevY[idx]
+            if (px >= 0f) {
+                val tr = skateTrails[skateTrailCursor]
+                tr.active = true
+                tr.x1 = px
+                tr.y1 = py
+                tr.x2 = a.x
+                tr.y2 = a.y
+                tr.age = 0f
+                skateTrailCursor = (skateTrailCursor + 1) % skateTrails.size
+            }
+            skaterPrevX[idx] = a.x
+            skaterPrevY[idx] = a.y
         }
     }
 
@@ -387,6 +946,7 @@ class CharacterSystem(private val rng: Random = Random(42)) {
         }
         moveToward(a, anchor.x + 0.022f, anchor.y - 0.008f, 0.036f, dt)
         a.headingRad = atan2(anchor.y - a.y, anchor.x - a.x)
+        a.pose = AgentPose.IDLE
 
         if (isNight) {
             a.state = AgentState.SLEEP
@@ -412,6 +972,33 @@ class CharacterSystem(private val rng: Random = Random(42)) {
     }
 
     private fun updateDog(a: WorldAgent, dt: Float, isNight: Boolean, season: Season) {
+        // Storytelling scene: dog #30 walks faithfully on a leather leash ahead of villager #0!
+        if (a.id == 30) {
+            val owner = agents.firstOrNull { it.role == AgentRole.VILLAGER && it.id == 0 }
+            if (owner == null || owner.state == AgentState.SLEEP || isNight) {
+                a.state = AgentState.SLEEP
+                return
+            }
+            val trotOffset = sin(elapsedSec * 4.2f) * 0.005f
+            val leadDist = 0.028f
+            val cosH = cos(owner.headingRad)
+            val sinH = sin(owner.headingRad)
+            val tx = (owner.x + cosH * leadDist - sinH * trotOffset).coerceIn(0.06f, 0.94f)
+            val ty = (owner.y + sinH * leadDist * 0.72f + cosH * trotOffset).coerceIn(0.20f, 0.95f)
+            val distSq = (tx - a.x) * (tx - a.x) + (ty - a.y) * (ty - a.y)
+            if (distSq > 0.00001f) {
+                moveToward(a, tx, ty, (owner.baseSpeed * 2.1f).coerceAtLeast(0.055f), dt)
+                a.state = if (owner.state == AgentState.IDLE) AgentState.IDLE else AgentState.RUN
+            } else {
+                a.headingRad = owner.headingRad
+                a.state = AgentState.IDLE
+            }
+            if (season == Season.WINTER && a.state == AgentState.RUN && footprintSpawnAccum > 0.24f) {
+                spawnFootprint(a.x, a.y, a.headingRad, isPaw = true)
+            }
+            return
+        }
+
         if (isNight) {
             a.state = AgentState.SLEEP
             return
@@ -479,12 +1066,45 @@ class CharacterSystem(private val rng: Random = Random(42)) {
 
     private fun updateBird(a: WorldAgent, dt: Float, season: Season) {
         if (a.state == AgentState.WALK || a.state == AgentState.RUN) {
+            // Boids flocking forces (cohesion + alignment + separation) with neighboring airborne birds
+            var avgX = 0f; var avgY = 0f
+            var alignX = 0f; var alignY = 0f
+            var sepX = 0f; var sepY = 0f
+            var neighbors = 0
+            for (other in agents) {
+                if (other.id == a.id || other.role != AgentRole.BIRD || other.altitude < 0.08f) continue
+                val dx = other.x - a.x
+                val dy = other.y - a.y
+                val dSq = dx * dx + dy * dy
+                if (dSq < 0.045f && dSq > 0.00001f) {
+                    avgX += other.x
+                    avgY += other.y
+                    alignX += cos(other.headingRad)
+                    alignY += sin(other.headingRad)
+                    if (dSq < 0.004f) {
+                        val d = sqrt(dSq)
+                        sepX -= (dx / d) * (1f - d / 0.063f)
+                        sepY -= (dy / d) * (1f - d / 0.063f)
+                    }
+                    neighbors++
+                }
+            }
+            if (neighbors > 0) {
+                val inv = 1f / neighbors
+                val cohX = (avgX * inv - a.x) * 0.25f
+                val cohY = (avgY * inv - a.y) * 0.25f
+                val alX = alignX * inv * 0.04f
+                val alY = alignY * inv * 0.04f
+                a.targetX = (a.targetX + (cohX + alX + sepX * 0.08f) * dt * 2.2f).coerceIn(0.05f, 0.95f)
+                a.targetY = (a.targetY + (cohY + alY + sepY * 0.08f) * dt * 2.2f).coerceIn(0.10f, 0.90f)
+            }
+
             val arrived = moveToward(a, a.targetX, a.targetY, a.baseSpeed, dt)
             val dx = a.targetX - a.x
             val dy = a.targetY - a.y
             val dist = sqrt(dx * dx + dy * dy)
             a.altitude = (dist * 5.2f).coerceIn(0f, 1f)
-            if (arrived) {
+            if (arrived || a.stateTimer <= -1.5f) {
                 a.altitude = 0f
                 a.state = AgentState.IDLE
                 a.stateTimer = 1.6f + rng.nextFloat() * 4.5f
@@ -493,9 +1113,14 @@ class CharacterSystem(private val rng: Random = Random(42)) {
         } else {
             a.altitude = (a.altitude - dt * 2f).coerceAtLeast(0f)
             if (a.stateTimer <= 0f) {
-                val next = WorldMap.treePerches[rng.nextInt(WorldMap.treePerches.size)]
-                a.targetX = (next.x + (rng.nextFloat() - 0.5f) * 0.06f).coerceIn(0.06f, 0.94f)
-                a.targetY = (next.y + (rng.nextFloat() - 0.5f) * 0.06f).coerceIn(0.14f, 0.92f)
+                if (feedingActive && rng.nextFloat() < 0.65f) {
+                    a.targetX = (feedingX + (rng.nextFloat() - 0.5f) * 0.045f).coerceIn(0.08f, 0.92f)
+                    a.targetY = (feedingY + (rng.nextFloat() - 0.5f) * 0.032f).coerceIn(0.20f, 0.90f)
+                } else {
+                    val next = WorldMap.treePerches[rng.nextInt(WorldMap.treePerches.size)]
+                    a.targetX = (next.x + (rng.nextFloat() - 0.5f) * 0.06f).coerceIn(0.06f, 0.94f)
+                    a.targetY = (next.y + (rng.nextFloat() - 0.5f) * 0.06f).coerceIn(0.14f, 0.92f)
+                }
                 a.state = AgentState.RUN
                 a.stateTimer = 4f
             }
@@ -600,6 +1225,39 @@ class CharacterSystem(private val rng: Random = Random(42)) {
         dynamicShadowOffsetX = ((dayProgress - 0.5f) * 14f).coerceIn(-8f, 8f)
         val cloudSoft = (1f - env.weather.cloudCoverPercent / 145f).coerceIn(0.32f, 1f)
         dynamicShadowAlpha = ((1f - env.nightFactor * 0.62f) * cloudSoft * 98f).toInt().coerceIn(24, 102)
+        dynamicLampFactor = env.warmLampFactor
+        dynamicRimColor = when {
+            env.nightFactor > 0.5f -> Color.argb(110, 190, 220, 255)
+            env.phase == com.example.domain.TimeOfDayPhase.SUNSET ||
+                env.phase == com.example.domain.TimeOfDayPhase.GOLDEN_HOUR ||
+                env.phase == com.example.domain.TimeOfDayPhase.DAWN -> Color.argb(125, 255, 210, 140)
+            else -> Color.argb(0, 255, 255, 255)
+        }
+
+        // Sync dynamic lighting & weather parameters to the figurine renderer
+        figurines.dynamicShadowOffsetX = dynamicShadowOffsetX
+        figurines.dynamicShadowAlpha = dynamicShadowAlpha
+        figurines.dynamicLampFactor = dynamicLampFactor
+        figurines.dynamicRimColor = dynamicRimColor
+        figurines.windDriftX = windDriftXNow
+        figurines.windStrength = windStrengthNow
+        figurines.isSnowing = env.weather.condition.hasSnow && env.settings.enableSnow
+        figurines.isRaining = env.weather.condition.hasRain && env.settings.enableRain
+        figurines.temperatureC = env.weather.temperatureC.toFloat()
+        figurines.elapsedSec = elapsedSec
+        figurines.currentHoliday = currentHoliday
+
+        // Scattered golden breadcrumbs when the caretaker feeds plaza birds
+        if (feedingActive) {
+            paint.color = 0xFFF2CF72.toInt()
+            val fx0 = mapX(feedingX)
+            val fy0 = mapY(feedingY)
+            for (k in 0..4) {
+                val ox = (k - 2) * 3.8f * unitScale + sin(k * 2.1f) * 2.5f * unitScale
+                val oy = cos(k * 1.9f) * 2.8f * unitScale
+                canvas.drawCircle(fx0 + ox, fy0 + oy, 1.0f * unitScale, paint)
+            }
+        }
 
         // 1. Snow footprints on paths
         if (winterWeight > 0.25f) {
@@ -610,6 +1268,16 @@ class CharacterSystem(private val rng: Random = Random(42)) {
                 paint.color = Color.argb(alpha, 95, 118, 146)
                 val r = (if (fp.isPaw) 1.5f else 2.0f) * unitScale
                 canvas.drawOval(mapX(fp.x) - r, mapY(fp.y) - r * 0.6f, mapX(fp.x) + r, mapY(fp.y) + r * 0.6f, paint)
+            }
+
+            // 1.5. Curved fading ice skate blade trails across the frozen lake
+            outlinePaint.strokeWidth = 1.05f * unitScale
+            for (tr in skateTrails) {
+                if (!tr.active) continue
+                val alpha = ((1f - tr.age / 5.5f) * 145f * winterWeight).toInt().coerceIn(0, 155)
+                if (alpha <= 6) continue
+                outlinePaint.color = Color.argb(alpha, 232, 246, 255)
+                canvas.drawLine(mapX(tr.x1), mapY(tr.y1), mapX(tr.x2), mapY(tr.y2), outlinePaint)
             }
         }
 
@@ -629,24 +1297,54 @@ class CharacterSystem(private val rng: Random = Random(42)) {
             drawPicnicBlanket(canvas, mapX(WorldMap.summerPicnicSpot.x), mapY(WorldMap.summerPicnicSpot.y), unitScale, summerWeight)
         }
 
-        // 3. Y-sorted upright 3/4 isometric figurines
-        val groundAgents = agents.filter { it.role != AgentRole.BIRD || it.altitude < 0.1f }
-            .sortedBy { it.y }
+        // 2.5. Festive holiday ground props (gifts, pumpkins, bonfire, diya lamps, eggs, floating wreaths)
+        if (env.activeHoliday != HolidayEvent.NONE) {
+            drawHolidayProps(canvas, env.activeHoliday, mapX, mapY, unitScale)
+        }
 
-        for (a in groundAgents) {
-            if (a.state == AgentState.SLEEP) continue
+        // 3. Y-sorted upright 3/4 isometric figurines (zero-allocation in-place insertion sort)
+        agentsBuffer.clear()
+        for (i in agents.indices) {
+            val agent = agents[i]
+            if (agent.state == AgentState.SLEEP) continue
+            if (agent.role != AgentRole.BIRD || agent.altitude < 0.1f) {
+                agentsBuffer.add(agent)
+            }
+        }
+        for (i in 1 until agentsBuffer.size) {
+            val key = agentsBuffer[i]
+            val keyY = key.y
+            var j = i - 1
+            while (j >= 0 && agentsBuffer[j].y > keyY) {
+                agentsBuffer[j + 1] = agentsBuffer[j]
+                j--
+            }
+            agentsBuffer[j + 1] = key
+        }
+
+        var dogWalkerHand: FigurinesRenderer.DrawnHand? = null
+        var dogCollarX = -1f
+        var dogCollarY = -1f
+
+        for (i in agentsBuffer.indices) {
+            val a = agentsBuffer[i]
             val sx = mapX(a.x)
             val sy = mapY(a.y)
             when (a.role) {
-                AgentRole.VILLAGER -> drawIsometricPerson(
-                    canvas, sx, sy, a, unitScale, season,
-                    hasUmbrella = env.weather.condition.hasRain && env.settings.enableRain,
-                    showShadows = showShadows,
-                    scaleFactor = 1.0f,
-                    isSeated = false,
-                    isChild = false
-                )
-                AgentRole.SEATED_VILLAGER -> drawIsometricPerson(
+                AgentRole.VILLAGER -> {
+                    val hand = figurines.drawPerson(
+                        canvas, sx, sy, a, unitScale, season,
+                        hasUmbrella = env.weather.condition.hasRain && env.settings.enableRain,
+                        showShadows = showShadows,
+                        scaleFactor = 1.0f,
+                        isSeated = false,
+                        isChild = false
+                    )
+                    if (a.id == 0) {
+                        dogWalkerHand = hand
+                    }
+                }
+                AgentRole.SEATED_VILLAGER -> figurines.drawPerson(
                     canvas, sx, sy, a, unitScale, season,
                     hasUmbrella = env.weather.condition.hasRain && env.settings.enableRain,
                     showShadows = showShadows,
@@ -654,7 +1352,7 @@ class CharacterSystem(private val rng: Random = Random(42)) {
                     isSeated = true,
                     isChild = false
                 )
-                AgentRole.CHILD -> drawIsometricPerson(
+                AgentRole.CHILD -> figurines.drawPerson(
                     canvas, sx, sy, a, unitScale, season,
                     hasUmbrella = false,
                     showShadows = showShadows,
@@ -662,13 +1360,43 @@ class CharacterSystem(private val rng: Random = Random(42)) {
                     isSeated = false,
                     isChild = true
                 )
+                AgentRole.SKATER -> figurines.drawPerson(
+                    canvas, sx, sy, a, unitScale, season,
+                    hasUmbrella = false,
+                    showShadows = showShadows,
+                    scaleFactor = 0.96f,
+                    isSeated = false,
+                    isChild = false
+                )
                 AgentRole.FISHERMAN -> drawFisherman(canvas, sx, sy, a, unitScale, season, showShadows)
-                AgentRole.DOG -> drawDog(canvas, sx, sy, a, unitScale, showShadows)
+                AgentRole.DOG -> {
+                    drawDog(canvas, sx, sy, a, unitScale, showShadows)
+                    if (a.id == 30) {
+                        val sz = unitScale * 1.15f
+                        val dir = if (cos(a.headingRad) >= 0f) 1f else -1f
+                        dogCollarX = sx + dir * 3.8f * sz
+                        dogCollarY = sy - 6.0f * sz
+                    }
+                }
                 AgentRole.CYCLIST -> drawCyclist(canvas, sx, sy, a, unitScale, showShadows)
                 AgentRole.SWIMMER -> drawSwimmer(canvas, sx, sy, a, unitScale)
                 AgentRole.SQUIRREL -> drawSquirrel(canvas, sx, sy, a, unitScale, showShadows)
                 AgentRole.BIRD -> drawBird(canvas, sx, sy, a, unitScale, showShadows)
             }
+        }
+
+        // 3.5. Curved sagging leather leash connecting villager #0's hand to dog #30's collar
+        if (dogWalkerHand != null && dogCollarX >= 0f) {
+            val hx = dogWalkerHand.x
+            val hy = dogWalkerHand.y
+            val midX = (hx + dogCollarX) * 0.5f
+            val midY = (hy + dogCollarY) * 0.5f + 6.8f * unitScale
+            path.reset()
+            path.moveTo(hx, hy)
+            path.quadTo(midX, midY, dogCollarX, dogCollarY)
+            outlinePaint.color = 0xFF4B301E.toInt()
+            outlinePaint.strokeWidth = 1.05f * unitScale
+            canvas.drawPath(path, outlinePaint)
         }
 
         // 4. Flying snowballs in Winter
@@ -696,228 +1424,6 @@ class CharacterSystem(private val rng: Random = Random(42)) {
             if (a.role == AgentRole.BIRD && a.altitude >= 0.1f) {
                 drawBird(canvas, mapX(a.x), mapY(a.y), a, unitScale, showShadows)
             }
-        }
-    }
-
-    /**
-     * Upright 3/4 isometric miniature figurine anchored at ground contact (fx, fy),
-     * matching the ~50° camera tilt of the diorama cottages, doors, and wooden benches.
-     */
-    private fun drawIsometricPerson(
-        canvas: Canvas,
-        fx: Float,
-        fy: Float,
-        a: WorldAgent,
-        unitScale: Float,
-        season: Season,
-        hasUmbrella: Boolean,
-        showShadows: Boolean,
-        scaleFactor: Float,
-        isSeated: Boolean,
-        isChild: Boolean
-    ) {
-        val sz = unitScale * scaleFactor * 1.15f
-        val facingRight = cos(a.headingRad) >= -0.1f
-        val facingAway = sin(a.headingRad) < -0.55f
-        val moving = !isSeated && (a.state == AgentState.WALK || a.state == AgentState.RUN)
-        val stride = if (moving) sin(a.animPhase) * 2.8f * sz else 0f
-        val bob = if (moving) -kotlin.math.abs(sin(a.animPhase)) * 1.4f * sz else 0f
-
-        val coatPalette = when (season) {
-            Season.WINTER -> intArrayOf(
-                0xFFB83A35.toInt(), 0xFF2F5E87.toInt(), 0xFF3E6B4F.toInt(),
-                0xFFD98E32.toInt(), 0xFF724872.toInt(), 0xFF47697D.toInt()
-            )
-            Season.SPRING -> intArrayOf(
-                0xFFE09E48.toInt(), 0xFF4C969A.toInt(), 0xFFD4647B.toInt(),
-                0xFF6B9E6E.toInt(), 0xFF5376AD.toInt(), 0xFFAE795B.toInt()
-            )
-            Season.SUMMER -> intArrayOf(
-                0xFFF0C64D.toInt(), 0xFF3FA8A0.toInt(), 0xFFE86F50.toInt(),
-                0xFF65A8DE.toInt(), 0xFFD8E4EB.toInt(), 0xFF83B872.toInt()
-            )
-            Season.AUTUMN -> intArrayOf(
-                0xFFC4562B.toInt(), 0xFF9C3530.toInt(), 0xFFB8842E.toInt(),
-                0xFF435D4B.toInt(), 0xFF6B4F3E.toInt(), 0xFF7E4A62.toInt()
-            )
-        }
-        val coatColor = coatPalette[(a.variant + (if (isChild) 3 else 0)) % coatPalette.size]
-        val pantsColor = if (season == Season.SUMMER && a.variant % 2 == 0) 0xFF4A6275.toInt() else 0xFF2B3540.toInt()
-        val scarfPalette = intArrayOf(0xFFF2D69B.toInt(), 0xFFE05A47.toInt(), 0xFF9EC5E6.toInt(), 0xFFD9E6C3.toInt())
-        val scarfColor = scarfPalette[a.variant % scarfPalette.size]
-        val hatPalette = intArrayOf(0xFFD64B41.toInt(), 0xFF335B7D.toInt(), 0xFFE3A842.toInt(), 0xFF3F4B56.toInt(), 0xFF527D60.toInt())
-        val hatColor = hatPalette[(a.variant + (if (isChild) 1 else 0)) % hatPalette.size]
-        val skinColor = if (a.variant % 3 == 0) 0xFFEEC5A4.toInt() else 0xFFF3CFB2.toInt()
-        val darkEdge = Color.argb(135, 18, 22, 28)
-
-        // 1. Directional cast shadow shifting smoothly with real solar position
-        if (showShadows) {
-            paint.color = Color.argb(dynamicShadowAlpha, 16, 26, 40)
-            val sLeft = fx - 4.4f * sz + dynamicShadowOffsetX.coerceAtMost(0f) * sz
-            val sRight = fx + 4.4f * sz + dynamicShadowOffsetX.coerceAtLeast(0f) * sz
-            oval.set(
-                sLeft,
-                fy - 1.9f * sz,
-                sRight,
-                fy + 3.2f * sz
-            )
-            canvas.drawOval(oval, paint)
-        }
-
-        val hipY = fy - (if (isSeated) 3.8f else 6.8f) * sz + bob
-        val shoulderY = hipY - 7.8f * sz
-        val headY = shoulderY - 3.6f * sz
-
-        // 2. Legs & dark miniature boots
-        outlinePaint.color = pantsColor
-        outlinePaint.strokeWidth = 2.4f * sz
-        if (isSeated) {
-            val legDir = if (facingRight) 1f else -1f
-            canvas.drawLine(fx - 1.4f * sz, hipY, fx + legDir * 2.6f * sz, fy - 1.0f * sz, outlinePaint)
-            canvas.drawLine(fx + 1.4f * sz, hipY, fx + legDir * 4.2f * sz, fy - 0.8f * sz, outlinePaint)
-            paint.color = 0xFF1F242B.toInt()
-            canvas.drawCircle(fx + legDir * 2.8f * sz, fy - 0.8f * sz, 1.3f * sz, paint)
-            canvas.drawCircle(fx + legDir * 4.4f * sz, fy - 0.6f * sz, 1.3f * sz, paint)
-        } else {
-            canvas.drawLine(fx - 1.7f * sz, hipY, fx - 1.8f * sz + stride, fy - 0.8f * sz, outlinePaint)
-            canvas.drawLine(fx + 1.7f * sz, hipY, fx + 1.8f * sz - stride, fy - 0.8f * sz, outlinePaint)
-            paint.color = 0xFF1E2228.toInt()
-            canvas.drawCircle(fx - 1.8f * sz + stride, fy - 0.6f * sz, 1.3f * sz, paint)
-            canvas.drawCircle(fx + 1.8f * sz - stride, fy - 0.6f * sz, 1.3f * sz, paint)
-        }
-
-        // 3. Back arm
-        val armSwing = if (moving) sin(a.animPhase + PI.toFloat()) * 2.5f * sz else 0f
-        outlinePaint.color = darkenColor(coatColor, 0.82f)
-        outlinePaint.strokeWidth = 2.2f * sz
-        canvas.drawLine(fx - 3.6f * sz, shoulderY + 0.8f * sz, fx - 4.6f * sz - armSwing * 0.6f, hipY + 0.2f * sz, outlinePaint)
-
-        // 4. Tapered coat / torso with subtle 3D shading + crisp dark outline
-        path.reset()
-        path.moveTo(fx - 3.8f * sz, shoulderY)
-        path.lineTo(fx + 3.8f * sz, shoulderY)
-        path.lineTo(fx + 4.7f * sz, hipY + 1.2f * sz)
-        path.lineTo(fx - 4.7f * sz, hipY + 1.2f * sz)
-        path.close()
-        paint.color = coatColor
-        canvas.drawPath(path, paint)
-
-        // Right-side torso shadow plane for figurine depth
-        path.reset()
-        path.moveTo(fx + 0.4f * sz, shoulderY)
-        path.lineTo(fx + 3.8f * sz, shoulderY)
-        path.lineTo(fx + 4.7f * sz, hipY + 1.2f * sz)
-        path.lineTo(fx + 0.8f * sz, hipY + 1.2f * sz)
-        path.close()
-        paint.color = Color.argb(46, 12, 18, 28)
-        canvas.drawPath(path, paint)
-
-        // Subtle outline so figure pops cleanly against snow and stone
-        path.reset()
-        path.moveTo(fx - 3.8f * sz, shoulderY)
-        path.lineTo(fx + 3.8f * sz, shoulderY)
-        path.lineTo(fx + 4.7f * sz, hipY + 1.2f * sz)
-        path.lineTo(fx - 4.7f * sz, hipY + 1.2f * sz)
-        path.close()
-        outlinePaint.color = darkEdge
-        outlinePaint.strokeWidth = 0.8f * sz
-        canvas.drawPath(path, outlinePaint)
-
-        // 5. Front arm + tiny mitten/basket
-        outlinePaint.color = coatColor
-        outlinePaint.strokeWidth = 2.2f * sz
-        val handX = fx + 4.6f * sz + armSwing * 0.6f
-        val handY = hipY + 0.3f * sz
-        canvas.drawLine(fx + 3.6f * sz, shoulderY + 0.8f * sz, handX, handY, outlinePaint)
-        paint.color = if (season == Season.WINTER) scarfColor else skinColor
-        canvas.drawCircle(handX, handY, 1.15f * sz, paint)
-
-        // Carry woven basket for selected villagers
-        if (a.carryItem && !isChild && !isSeated && !hasUmbrella) {
-            paint.color = 0xFFB07D4B.toInt()
-            canvas.drawCircle(handX + 0.8f * sz, handY + 1.8f * sz, 2.0f * sz, paint)
-            outlinePaint.color = 0xFF6B4625.toInt()
-            outlinePaint.strokeWidth = 0.7f * sz
-            canvas.drawCircle(handX + 0.8f * sz, handY + 1.8f * sz, 2.0f * sz, outlinePaint)
-        }
-
-        // 6. Cozy scarf (Winter / Autumn / Spring)
-        if (season != Season.SUMMER) {
-            paint.color = scarfColor
-            oval.set(fx - 3.3f * sz, shoulderY - 1.2f * sz, fx + 3.3f * sz, shoulderY + 1.4f * sz)
-            canvas.drawOval(oval, paint)
-            val scarfDir = if (facingRight) -1f else 1f
-            canvas.drawRoundRect(
-                fx + scarfDir * 0.8f * sz - 1.1f * sz,
-                shoulderY + 0.4f * sz,
-                fx + scarfDir * 0.8f * sz + 1.1f * sz,
-                shoulderY + 4.2f * sz,
-                0.8f * sz, 0.8f * sz,
-                paint
-            )
-        }
-
-        // 7. Head + subtle face / hair
-        paint.color = if (facingAway) 0xFF473326.toInt() else skinColor
-        canvas.drawCircle(fx, headY, 3.25f * sz, paint)
-        outlinePaint.color = darkEdge
-        outlinePaint.strokeWidth = 0.7f * sz
-        canvas.drawCircle(fx, headY, 3.25f * sz, outlinePaint)
-
-        // Tiny eyes when visible from front/side
-        if (!facingAway) {
-            val lookX = if (facingRight) 0.9f * sz else -0.9f * sz
-            paint.color = 0xFF28201B.toInt()
-            canvas.drawCircle(fx + lookX - 0.8f * sz, headY + 0.2f * sz, 0.48f * sz, paint)
-            canvas.drawCircle(fx + lookX + 0.8f * sz, headY + 0.2f * sz, 0.48f * sz, paint)
-        }
-
-        // 8. Seasonal headwear (winter beanie with pom-pom, summer hat, autumn cap)
-        when (season) {
-            Season.WINTER -> {
-                paint.color = hatColor
-                oval.set(fx - 3.5f * sz, headY - 3.8f * sz, fx + 3.5f * sz, headY - 0.2f * sz)
-                canvas.drawOval(oval, paint)
-                paint.color = Color.rgb(248, 250, 252)
-                canvas.drawCircle(fx, headY - 4.1f * sz, 1.35f * sz, paint)
-            }
-            Season.SUMMER -> {
-                if (a.variant % 2 == 0) {
-                    paint.color = 0xFFE6C882.toInt() // straw sun hat
-                    oval.set(fx - 4.8f * sz, headY - 2.6f * sz, fx + 4.8f * sz, headY - 0.7f * sz)
-                    canvas.drawOval(oval, paint)
-                    paint.color = 0xFFD9B262.toInt()
-                    oval.set(fx - 2.9f * sz, headY - 3.8f * sz, fx + 2.9f * sz, headY - 1.2f * sz)
-                    canvas.drawOval(oval, paint)
-                } else {
-                    paint.color = if (a.variant % 3 == 0) 0xFF6B4226.toInt() else 0xFF2D2622.toInt()
-                    oval.set(fx - 3.3f * sz, headY - 3.6f * sz, fx + 3.3f * sz, headY - 0.5f * sz)
-                    canvas.drawOval(oval, paint)
-                }
-            }
-            Season.AUTUMN, Season.SPRING -> {
-                paint.color = hatColor
-                oval.set(fx - 3.4f * sz, headY - 3.7f * sz, fx + 3.4f * sz, headY - 0.7f * sz)
-                canvas.drawOval(oval, paint)
-            }
-        }
-
-        // 9. Open domed umbrella during rain
-        if (hasUmbrella) {
-            val umbColors = intArrayOf(0xFFE05242.toInt(), 0xFF3976AE.toInt(), 0xFFE5AE3E.toInt(), 0xFF4A9475.toInt())
-            val umbY = headY - 4.8f * sz
-            outlinePaint.color = 0xFF2C2F33.toInt()
-            outlinePaint.strokeWidth = 0.9f * sz
-            canvas.drawLine(handX, handY, fx, umbY, outlinePaint)
-
-            paint.color = umbColors[a.variant % umbColors.size]
-            oval.set(fx - 9.8f * sz, umbY - 5.2f * sz, fx + 9.8f * sz, umbY + 3.6f * sz)
-            canvas.drawArc(oval, 180f, 180f, true, paint)
-            outlinePaint.color = Color.argb(140, 24, 30, 38)
-            outlinePaint.strokeWidth = 0.8f * sz
-            canvas.drawArc(oval, 180f, 180f, true, outlinePaint)
-            paint.color = Color.rgb(245, 247, 250)
-            canvas.drawCircle(fx, umbY - 5.4f * sz, 1.0f * sz, paint)
         }
     }
 
@@ -952,7 +1458,7 @@ class CharacterSystem(private val rng: Random = Random(42)) {
         canvas.drawRoundRect(fx + 5.5f * sz, fy - 5.5f * sz, fx + 10.5f * sz, fy + 0.5f * sz, 1.2f * sz, 1.2f * sz, paint)
 
         // Seated fisherman figurine
-        drawIsometricPerson(
+        figurines.drawPerson(
             canvas, fx, fy, a, unitScale, season,
             hasUmbrella = false, showShadows = showShadows,
             scaleFactor = 1.0f, isSeated = (season == Season.WINTER), isChild = false
@@ -992,8 +1498,10 @@ class CharacterSystem(private val rng: Random = Random(42)) {
         val legSwing = if (a.state == AgentState.RUN) sin(elapsedSec * 15f + a.variant) * 2.2f * sz else 0f
 
         if (showShadows) {
-            paint.color = Color.argb(78, 14, 24, 38)
-            oval.set(fx - 5.2f * sz, fy - 1.6f * sz, fx + 6.8f * sz, fy + 2.4f * sz)
+            paint.color = Color.argb(dynamicShadowAlpha, 14, 24, 38)
+            val sLeft = fx - 5.4f * sz + dynamicShadowOffsetX.coerceAtMost(0f) * 0.9f * sz
+            val sRight = fx + 5.4f * sz + dynamicShadowOffsetX.coerceAtLeast(0f) * 0.9f * sz
+            oval.set(sLeft, fy - 1.6f * sz, sRight, fy + 2.4f * sz)
             canvas.drawOval(oval, paint)
         }
         // Legs
@@ -1013,6 +1521,13 @@ class CharacterSystem(private val rng: Random = Random(42)) {
         oval.set(fx - 5.2f * sz, fy - 6.8f * sz, fx + 5.2f * sz, fy - 2.2f * sz)
         canvas.drawOval(oval, paint)
 
+        // Red leather collar on the leashed companion dog
+        if (a.id == 30) {
+            outlinePaint.color = 0xFFC63D35.toInt()
+            outlinePaint.strokeWidth = 1.4f * sz
+            canvas.drawLine(fx + dir * 3.1f * sz, fy - 7.0f * sz, fx + dir * 4.2f * sz, fy - 4.6f * sz, outlinePaint)
+        }
+
         // Head + floppy ear
         canvas.drawCircle(fx + dir * 4.6f * sz, fy - 6.8f * sz, 2.7f * sz, paint)
         paint.color = if (a.variant == 0) 0xFF9C6937.toInt() else 0xFF4D3624.toInt()
@@ -1024,8 +1539,10 @@ class CharacterSystem(private val rng: Random = Random(42)) {
         val dir = if (cos(a.headingRad) >= 0f) 1f else -1f
 
         if (showShadows) {
-            paint.color = Color.argb(78, 14, 24, 38)
-            oval.set(fx - 9f * sz, fy - 2f * sz, fx + 12f * sz, fy + 3f * sz)
+            paint.color = Color.argb(dynamicShadowAlpha, 14, 24, 38)
+            val sLeft = fx - 9.2f * sz + dynamicShadowOffsetX.coerceAtMost(0f) * sz
+            val sRight = fx + 9.2f * sz + dynamicShadowOffsetX.coerceAtLeast(0f) * sz
+            oval.set(sLeft, fy - 2f * sz, sRight, fy + 3f * sz)
             canvas.drawOval(oval, paint)
         }
         // Two bicycle wheels
@@ -1041,7 +1558,7 @@ class CharacterSystem(private val rng: Random = Random(42)) {
         canvas.drawLine(fx - 5.8f * sz, fy - 3.6f * sz, fx + 3.2f * sz, fy - 7.6f * sz, outlinePaint)
 
         // Upright rider
-        drawIsometricPerson(
+        figurines.drawPerson(
             canvas, fx - dir * 0.5f * sz, fy - 4.0f * sz, a, unitScale,
             season = Season.SUMMER, hasUmbrella = false, showShadows = false,
             scaleFactor = 0.85f, isSeated = true, isChild = false
@@ -1063,8 +1580,8 @@ class CharacterSystem(private val rng: Random = Random(42)) {
         val sz = unitScale * 1.1f
         val dir = if (cos(a.headingRad) >= 0f) 1f else -1f
         if (showShadows) {
-            paint.color = Color.argb(60, 14, 24, 38)
-            canvas.drawCircle(fx + 1.5f * sz, fy + 1.0f * sz, 2.4f * sz, paint)
+            paint.color = Color.argb((dynamicShadowAlpha * 0.72f).toInt(), 14, 24, 38)
+            canvas.drawCircle(fx + dynamicShadowOffsetX * 0.25f * sz, fy + 1.0f * sz, 2.5f * sz, paint)
         }
         paint.color = 0xFFA65726.toInt()
         // Fluffy curled tail
@@ -1108,8 +1625,10 @@ class CharacterSystem(private val rng: Random = Random(42)) {
         val sz = unitScale * 1.2f * snowmanGrowth
         val alpha = (weight * 255).toInt().coerceIn(0, 255)
         if (showShadows) {
-            paint.color = Color.argb((90 * weight).toInt(), 20, 36, 56)
-            oval.set(fx - 7f * sz, fy - 2.5f * sz, fx + 15f * sz, fy + 4.5f * sz)
+            paint.color = Color.argb((dynamicShadowAlpha * weight).toInt().coerceIn(0, 110), 20, 36, 56)
+            val sLeft = fx - 7.5f * sz + dynamicShadowOffsetX.coerceAtMost(0f) * 1.4f * sz
+            val sRight = fx + 7.5f * sz + dynamicShadowOffsetX.coerceAtLeast(0f) * 1.4f * sz
+            oval.set(sLeft, fy - 2.5f * sz, sRight, fy + 4.5f * sz)
             canvas.drawOval(oval, paint)
         }
         // Bottom snowball
@@ -1194,10 +1713,126 @@ class CharacterSystem(private val rng: Random = Random(42)) {
         canvas.drawRect(sx - 2.2f * scale, sy - 7.5f * scale, sx + 2.2f * scale, sy + 7.5f * scale, paint)
     }
 
-    private fun darkenColor(color: Int, factor: Float): Int {
-        val r = (Color.red(color) * factor).toInt().coerceIn(0, 255)
-        val g = (Color.green(color) * factor).toInt().coerceIn(0, 255)
-        val b = (Color.blue(color) * factor).toInt().coerceIn(0, 255)
-        return Color.rgb(r, g, b)
+    private fun drawHolidayProps(
+        canvas: Canvas,
+        holiday: HolidayEvent,
+        mapX: (Float) -> Float,
+        mapY: (Float) -> Float,
+        unitScale: Float
+    ) {
+        when (holiday) {
+            HolidayEvent.NEW_YEAR, HolidayEvent.CHRISTMAS -> {
+                val px = mapX(WorldMap.centralPine.x)
+                val py = mapY(WorldMap.centralPine.y) + 12f * unitScale
+                val s = 4.2f * unitScale
+                for (i in giftOffsetsX.indices) {
+                    val gx = px + giftOffsetsX[i] * unitScale
+                    val gy = py + giftOffsetsY[i] * unitScale
+                    paint.color = giftColors[i]
+                    canvas.drawRect(gx - s, gy - s, gx + s, gy + s * 0.7f, paint)
+                    paint.color = 0xFFFFE58F.toInt()
+                    canvas.drawRect(gx - 0.9f * unitScale, gy - s, gx + 0.9f * unitScale, gy + s * 0.7f, paint)
+                    canvas.drawRect(gx - s, gy - 0.9f * unitScale, gx + s, gy + 0.9f * unitScale, paint)
+                }
+            }
+            HolidayEvent.HALLOWEEN -> {
+                for (idx in halloweenSpots.indices) {
+                    val p = halloweenSpots[idx]
+                    val px = mapX(p.x)
+                    val py = mapY(p.y)
+                    val glow = 0.78f + 0.22f * sin(elapsedSec * 5.2f + idx * 1.9f)
+                    RenderCache.drawCircleGlow(canvas, px, py, 16f * unitScale, RenderCache.emberGlow, (120 * glow).toInt())
+                    paint.color = 0xFFF27D16.toInt()
+                    oval.set(px - 4.8f * unitScale, py - 3.8f * unitScale, px + 4.8f * unitScale, py + 3.2f * unitScale)
+                    canvas.drawOval(oval, paint)
+                    paint.color = 0xFF3E6B32.toInt()
+                    canvas.drawRect(px - 0.9f * unitScale, py - 5.4f * unitScale, px + 0.9f * unitScale, py - 3.2f * unitScale, paint)
+                    paint.color = 0xFFFFE57F.toInt()
+                    canvas.drawCircle(px - 1.6f * unitScale, py - 0.8f * unitScale, 0.9f * unitScale, paint)
+                    canvas.drawCircle(px + 1.6f * unitScale, py - 0.8f * unitScale, 0.9f * unitScale, paint)
+                }
+            }
+            HolidayEvent.SUMMER_SOLSTICE -> {
+                val bx = mapX(0.655f)
+                val by = mapY(0.462f)
+                val flicker = 0.82f + 0.18f * sin(elapsedSec * 12f)
+                RenderCache.drawCircleGlow(canvas, bx, by, 28f * unitScale * flicker, RenderCache.emberGlow, 145)
+                paint.color = 0xFFFF8C2B.toInt()
+                canvas.drawCircle(bx, by - 2f * unitScale, 4.8f * unitScale * flicker, paint)
+                paint.color = 0xFFFFE57F.toInt()
+                canvas.drawCircle(bx, by - 3.2f * unitScale, 2.8f * unitScale * flicker, paint)
+
+                for (idx in solsticeWreaths.indices) {
+                    val w = solsticeWreaths[idx]
+                    val wx = mapX(w.x) + sin(elapsedSec * 0.8f + idx * 1.7f) * 4f * unitScale
+                    val wy = mapY(w.y) + cos(elapsedSec * 0.6f + idx) * 2f * unitScale
+                    paint.color = 0xFF4F9D5A.toInt()
+                    canvas.drawCircle(wx, wy, 3.2f * unitScale, paint)
+                    paint.color = 0xFFFFE28A.toInt()
+                    canvas.drawCircle(wx, wy - 0.8f * unitScale, 1.5f * unitScale, paint)
+                }
+            }
+            HolidayEvent.DIWALI, HolidayEvent.EID -> {
+                for (idx in diwaliLamps.indices) {
+                    val l = diwaliLamps[idx]
+                    val lx = mapX(l.x)
+                    val ly = mapY(l.y)
+                    val glow = 0.72f + 0.28f * sin(elapsedSec * 5.6f + idx * 1.3f)
+                    RenderCache.drawCircleGlow(canvas, lx, ly, 12f * unitScale, RenderCache.warmGlow, (128 * glow).toInt())
+                    paint.color = 0xFFFFE590.toInt()
+                    canvas.drawCircle(lx, ly, 1.8f * unitScale, paint)
+                }
+            }
+            HolidayEvent.EASTER -> {
+                for (i in easterEggColors.indices) {
+                    val p = easterEggSpots[i]
+                    val sx = mapX(p.x)
+                    val sy = mapY(p.y)
+                    paint.color = easterEggColors[i]
+                    oval.set(sx - 2.2f * unitScale, sy - 2.8f * unitScale, sx + 2.2f * unitScale, sy + 2.2f * unitScale)
+                    canvas.drawOval(oval, paint)
+                }
+            }
+            else -> Unit
+        }
+    }
+
+    companion object {
+        private val shelterNodes = intArrayOf(11, 12, 13, 16)
+        private val porchNodes = intArrayOf(11, 12, 16)
+        private val giftOffsetsX = floatArrayOf(-9f, 1f, 9f, -3f)
+        private val giftOffsetsY = floatArrayOf(2f, 4f, 1f, -2f)
+        private val giftColors = intArrayOf(0xFFD94343.toInt(), 0xFF3E8E63.toInt(), 0xFF3D74B8.toInt(), 0xFFE6A93C.toInt())
+        private val halloweenSpots = arrayOf(
+            WorldMap.Pt(0.612f, 0.488f),
+            WorldMap.Pt(0.708f, 0.478f),
+            WorldMap.Pt(0.678f, 0.772f),
+            WorldMap.Pt(0.562f, 0.422f)
+        )
+        private val solsticeWreaths = arrayOf(
+            WorldMap.Pt(0.18f, 0.59f),
+            WorldMap.Pt(0.26f, 0.63f),
+            WorldMap.Pt(0.15f, 0.65f)
+        )
+        private val diwaliLamps = arrayOf(
+            WorldMap.Pt(0.59f, 0.50f),
+            WorldMap.Pt(0.63f, 0.52f),
+            WorldMap.Pt(0.68f, 0.51f),
+            WorldMap.Pt(0.72f, 0.48f),
+            WorldMap.Pt(0.62f, 0.42f),
+            WorldMap.Pt(0.67f, 0.41f)
+        )
+        private val easterEggSpots = arrayOf(
+            WorldMap.Pt(0.635f, 0.785f),
+            WorldMap.Pt(0.652f, 0.794f),
+            WorldMap.Pt(0.622f, 0.796f),
+            WorldMap.Pt(0.742f, 0.806f)
+        )
+        private val easterEggColors = intArrayOf(
+            0xFFFF8FAB.toInt(),
+            0xFF90DBF4.toInt(),
+            0xFFFFE066.toInt(),
+            0xFF98F5E1.toInt()
+        )
     }
 }

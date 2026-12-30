@@ -9,13 +9,16 @@ import android.os.Handler
 import android.os.Looper
 import android.os.PowerManager
 import android.service.wallpaper.WallpaperService
+import android.view.MotionEvent
 import android.view.SurfaceHolder
 import com.example.data.SeasonAndTimeEngine
 import com.example.data.SettingsRepository
 import com.example.data.WeatherRepository
+import com.example.data.WeatherSyncJobService
 import com.example.domain.UserSettings
 import com.example.domain.WeatherData
 import com.example.world.DioramaSceneRenderer
+import com.example.world.ParallaxSensorTracker
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -25,7 +28,8 @@ import kotlinx.coroutines.launch
 /**
  * Native Android Live Wallpaper Service hosting the shared DioramaSceneRenderer.
  * Automatically pauses rendering when hidden or when the screen turns off,
- * adapts FPS to Battery Saver / quality profile, and never performs network calls in the draw loop.
+ * adapts FPS to Battery Saver / quality profile, supports touch reactions and 2.5D parallax,
+ * and never performs network calls in the draw loop.
  */
 class LivingSeasonsWallpaperService : WallpaperService() {
 
@@ -42,23 +46,31 @@ class LivingSeasonsWallpaperService : WallpaperService() {
         }
 
         private var renderer: DioramaSceneRenderer? = null
+        private var parallaxTracker: ParallaxSensorTracker? = null
         private var currentSettings = UserSettings()
         private var currentWeather = WeatherData.initialEmpty(currentSettings.city)
         private var isVisible = false
         private var isScreenOn = true
         private var lastFrameNanos = 0L
         private var lastWeatherRefreshMs = 0L
+        private var launcherOffsetX = 0f
+        private var sensorTiltX = 0f
+        private var sensorTiltY = 0f
 
         private val screenReceiver = object : BroadcastReceiver() {
             override fun onReceive(context: Context?, intent: Intent?) {
                 when (intent?.action) {
                     Intent.ACTION_SCREEN_OFF -> {
                         isScreenOn = false
+                        parallaxTracker?.stop()
                         stopRenderLoop()
                     }
                     Intent.ACTION_SCREEN_ON -> {
                         isScreenOn = true
-                        if (isVisible) startRenderLoop()
+                        if (isVisible) {
+                            updateParallaxSensorState()
+                            startRenderLoop()
+                        }
                     }
                 }
             }
@@ -73,13 +85,7 @@ class LivingSeasonsWallpaperService : WallpaperService() {
                 }
                 lastFrameNanos = nowNanos
 
-                val batterySaver = powerManager?.isPowerSaveMode == true
-                val env = SeasonAndTimeEngine.buildEnvironmentState(
-                    settings = currentSettings,
-                    weather = currentWeather,
-                    batterySaverActive = batterySaver
-                )
-
+                val env = buildCurrentEnvironment()
                 renderFrame(dtSec, env)
                 maybeRefreshWeatherInBackground()
 
@@ -91,7 +97,15 @@ class LivingSeasonsWallpaperService : WallpaperService() {
 
         override fun onCreate(surfaceHolder: SurfaceHolder) {
             super.onCreate(surfaceHolder)
+            setTouchEventsEnabled(true)
+            WeatherSyncJobService.schedule(applicationContext)
+
             renderer = DioramaSceneRenderer(applicationContext)
+            parallaxTracker = ParallaxSensorTracker(applicationContext) { tx, ty ->
+                sensorTiltX = tx
+                sensorTiltY = ty
+                pushCombinedParallax()
+            }
 
             val filter = IntentFilter().apply {
                 addAction(Intent.ACTION_SCREEN_OFF)
@@ -106,6 +120,7 @@ class LivingSeasonsWallpaperService : WallpaperService() {
             scope.launch {
                 settingsRepo.settingsFlow.collect { s ->
                     currentSettings = s
+                    updateParallaxSensorState()
                 }
             }
             scope.launch {
@@ -115,28 +130,77 @@ class LivingSeasonsWallpaperService : WallpaperService() {
             }
         }
 
+        override fun onOffsetsChanged(
+            xOffset: Float,
+            yOffset: Float,
+            xOffsetStep: Float,
+            yOffsetStep: Float,
+            xPixelOffset: Int,
+            yPixelOffset: Int
+        ) {
+            super.onOffsetsChanged(xOffset, yOffset, xOffsetStep, yOffsetStep, xPixelOffset, yPixelOffset)
+            launcherOffsetX = ((0.5f - xOffset) * 1.4f).coerceIn(-1f, 1f)
+            pushCombinedParallax()
+        }
+
+        override fun onTouchEvent(event: MotionEvent?) {
+            super.onTouchEvent(event)
+            if (event?.actionMasked == MotionEvent.ACTION_UP && currentSettings.enableTouchEffects) {
+                val env = buildCurrentEnvironment()
+                renderer?.onTap(event.x, event.y, env)
+            }
+        }
+
         override fun onVisibilityChanged(visible: Boolean) {
             isVisible = visible
             if (visible && isScreenOn) {
                 lastFrameNanos = 0L
+                updateParallaxSensorState()
                 startRenderLoop()
             } else {
+                parallaxTracker?.stop()
                 stopRenderLoop()
             }
         }
 
         override fun onSurfaceDestroyed(holder: SurfaceHolder) {
+            parallaxTracker?.stop()
             stopRenderLoop()
             super.onSurfaceDestroyed(holder)
         }
 
         override fun onDestroy() {
+            parallaxTracker?.stop()
+            parallaxTracker = null
             stopRenderLoop()
             runCatching { unregisterReceiver(screenReceiver) }
             renderer?.release()
             renderer = null
             scope.cancel()
             super.onDestroy()
+        }
+
+        private fun updateParallaxSensorState() {
+            if (isVisible && isScreenOn && currentSettings.enableParallax) {
+                parallaxTracker?.start()
+            } else {
+                parallaxTracker?.stop()
+            }
+        }
+
+        private fun pushCombinedParallax() {
+            val combinedX = (launcherOffsetX * 0.65f + sensorTiltX * 0.65f).coerceIn(-1f, 1f)
+            val combinedY = sensorTiltY.coerceIn(-1f, 1f)
+            renderer?.setParallaxTarget(combinedX, combinedY)
+        }
+
+        private fun buildCurrentEnvironment(): com.example.domain.EnvironmentState {
+            val batterySaver = powerManager?.isPowerSaveMode == true
+            return SeasonAndTimeEngine.buildEnvironmentState(
+                settings = currentSettings,
+                weather = currentWeather,
+                batterySaverActive = batterySaver
+            )
         }
 
         private fun startRenderLoop() {

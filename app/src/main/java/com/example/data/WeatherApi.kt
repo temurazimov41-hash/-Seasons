@@ -22,6 +22,7 @@ data class CurrentWeatherDto(
     @Json(name = "cloud_cover") val cloudCoverPercent: Int? = null,
     @Json(name = "surface_pressure") val pressureHpa: Double? = null,
     @Json(name = "wind_speed_10m") val windSpeedKmh: Double? = null,
+    @Json(name = "wind_direction_10m") val windDirectionDeg: Double? = null,
     @Json(name = "visibility") val visibilityMeters: Double? = null
 )
 
@@ -50,7 +51,7 @@ interface OpenMeteoForecastApi {
     suspend fun getForecast(
         @Query("latitude") latitude: Double,
         @Query("longitude") longitude: Double,
-        @Query("current") current: String = "temperature_2m,apparent_temperature,relative_humidity_2m,precipitation,weather_code,cloud_cover,surface_pressure,wind_speed_10m,visibility",
+        @Query("current") current: String = "temperature_2m,apparent_temperature,relative_humidity_2m,precipitation,weather_code,cloud_cover,surface_pressure,wind_speed_10m,wind_direction_10m,visibility",
         @Query("daily") daily: String = "sunrise,sunset",
         @Query("timezone") timezone: String = "auto",
         @Query("forecast_days") forecastDays: Int = 1

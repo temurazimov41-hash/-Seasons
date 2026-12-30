@@ -60,6 +60,7 @@ class WeatherRepository(private val settingsRepository: SettingsRepository) {
                 precipitationMm = precip,
                 cloudCoverPercent = (current.cloudCoverPercent ?: 0).coerceIn(0, 100),
                 windSpeedKmh = wind.coerceAtLeast(0.0),
+                windDirectionDeg = (current.windDirectionDeg ?: 245.0).let { ((it % 360.0) + 360.0) % 360.0 },
                 humidityPercent = (current.humidityPercent ?: 50).coerceIn(0, 100),
                 pressureHpa = (current.pressureHpa ?: 0.0).toInt(),
                 visibilityKm = ((current.visibilityMeters ?: 0.0) / 1000.0).coerceAtLeast(0.0),

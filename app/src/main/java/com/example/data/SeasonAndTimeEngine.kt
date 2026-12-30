@@ -3,6 +3,8 @@ package com.example.data
 import com.example.domain.CalendarModel
 import com.example.domain.EnvironmentState
 import com.example.domain.Hemisphere
+import com.example.domain.HolidayCalendar
+import com.example.domain.HolidayEvent
 import com.example.domain.Season
 import com.example.domain.TimeOfDayPhase
 import com.example.domain.UserSettings
@@ -167,7 +169,15 @@ object SeasonAndTimeEngine {
         val winterCozyBoost = seasonBlend.primary.let {
             if (it == Season.WINTER || seasonBlend.secondary == Season.WINTER) 0.14f else 0f
         }
-        val warmLampFactor = (nightFactor * 1.18f + overcastBoost + winterCozyBoost).coerceIn(0f, 1f)
+        val activeHoliday = if (!settings.enableHolidayEvents) {
+            HolidayEvent.NONE
+        } else if (settings.autoHoliday) {
+            HolidayCalendar.detectHoliday(activeWeather.utcOffsetSeconds)
+        } else {
+            settings.manualHoliday
+        }
+        val holidayLampBoost = if (activeHoliday != HolidayEvent.NONE) 0.28f else 0f
+        val warmLampFactor = (nightFactor * 1.18f + overcastBoost + winterCozyBoost + holidayLampBoost).coerceIn(0f, 1f)
 
         return EnvironmentState(
             primarySeason = seasonBlend.primary,
@@ -180,7 +190,8 @@ object SeasonAndTimeEngine {
             warmLampFactor = warmLampFactor,
             weather = activeWeather,
             settings = settings,
-            batterySaverActive = batterySaverActive
+            batterySaverActive = batterySaverActive,
+            activeHoliday = activeHoliday
         )
     }
 
@@ -266,6 +277,49 @@ object SeasonAndTimeEngine {
             else -> 0.0
         }
     )
+
+    /**
+     * Computes real astronomical lunar synodic phase (0.0 = New Moon, 0.25 = First Quarter,
+     * 0.5 = Full Moon, 0.75 = Last Quarter) using reference new moon 2000-01-06 18:14 UTC.
+     */
+    fun computeMoonPhase(nowMillis: Long = System.currentTimeMillis()): Float {
+        val synodicDays = 29.53058867
+        val epochMs = 947182440000L // 2000-01-06T18:14:00Z
+        val daysSince = (nowMillis - epochMs) / 86_400_000.0
+        val phase = ((daysSince % synodicDays) + synodicDays) % synodicDays / synodicDays
+        return phase.toFloat()
+    }
+
+    /**
+     * Converts meteorological wind direction (degrees FROM which wind blows: 0=N, 90=E, 180=S, 270=W)
+     * into horizontal screen blow direction (-1.0 = blows left, +1.0 = blows right).
+     */
+    fun computeWindDriftX(windDirectionDeg: Double): Float {
+        val blowTowardRad = Math.toRadians((windDirectionDeg + 180.0) % 360.0)
+        val raw = sin(blowTowardRad).toFloat()
+        // Keep slight readable slant even during pure north/south winds
+        return if (kotlin.math.abs(raw) < 0.18f) {
+            if (raw >= 0f) 0.18f else -0.18f
+        } else raw
+    }
+
+    /**
+     * True during festive winter season (Dec 20 – Jan 10) in the selected city's local date.
+     */
+    fun isHolidayWinterPeriod(
+        utcOffsetSeconds: Int? = null,
+        nowMillis: Long = System.currentTimeMillis()
+    ): Boolean {
+        val tz = if (utcOffsetSeconds != null) {
+            java.util.SimpleTimeZone(utcOffsetSeconds * 1000, "CITY")
+        } else {
+            java.util.TimeZone.getDefault()
+        }
+        val cal = Calendar.getInstance(tz).apply { timeInMillis = nowMillis }
+        val month = cal.get(Calendar.MONTH) // 0=Jan, 11=Dec
+        val day = cal.get(Calendar.DAY_OF_MONTH)
+        return (month == Calendar.DECEMBER && day >= 20) || (month == Calendar.JANUARY && day <= 10)
+    }
 
     fun ambientWave(timeSec: Float, freq: Float, phase: Float): Float {
         return cos((timeSec * freq + phase).toDouble()).toFloat()

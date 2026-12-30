@@ -14,6 +14,7 @@ import com.example.domain.CityOption
 import com.example.domain.DiagnosticsSnapshot
 import com.example.domain.EnvironmentState
 import com.example.domain.Hemisphere
+import com.example.domain.HolidayEvent
 import com.example.domain.Season
 import com.example.domain.TimeOfDayPreset
 import com.example.domain.UserSettings
@@ -52,7 +53,8 @@ data class MainUiState(
     val citySearchResults: List<CityOption> = CityOption.presets,
     val isSearchingCities: Boolean = false,
     val diagnostics: DiagnosticsSnapshot = DiagnosticsSnapshot(),
-    val showPreviewClockOverlay: Boolean = true
+    val showPreviewClockOverlay: Boolean = true,
+    val fireworkTriggerSeq: Int = 0
 )
 
 class MainViewModel(application: Application) : AndroidViewModel(application) {
@@ -316,6 +318,28 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun toggleAmbientSound() {
         updateSettings { it.copy(enableAmbientSound = !it.enableAmbientSound) }
+    }
+
+    fun selectHolidayMode(holiday: HolidayEvent?) {
+        if (holiday == null) {
+            updateSettings { it.copy(enableHolidayEvents = true, autoHoliday = true) }
+            _uiState.value = _uiState.value.copy(statusMessage = "Праздник: по календарю")
+        } else if (holiday == HolidayEvent.NONE) {
+            updateSettings { it.copy(autoHoliday = false, manualHoliday = HolidayEvent.NONE) }
+            _uiState.value = _uiState.value.copy(statusMessage = "Праздник отключён")
+        } else {
+            updateSettings { it.copy(enableHolidayEvents = true, autoHoliday = false, manualHoliday = holiday) }
+            _uiState.value = _uiState.value.copy(
+                statusMessage = "${holiday.labelRu}: ${holiday.subtitleRu}",
+                fireworkTriggerSeq = _uiState.value.fireworkTriggerSeq + 1
+            )
+        }
+    }
+
+    fun triggerFireworkSalvo() {
+        _uiState.value = _uiState.value.copy(
+            fireworkTriggerSeq = _uiState.value.fireworkTriggerSeq + 1
+        )
     }
 
     fun setPreviewSeason(season: Season?) = selectSeasonMode(season)

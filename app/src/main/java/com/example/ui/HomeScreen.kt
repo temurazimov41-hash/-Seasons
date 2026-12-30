@@ -42,6 +42,7 @@ import androidx.compose.material.icons.outlined.Thunderstorm
 import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material.icons.outlined.WbSunny
 import androidx.compose.material.icons.rounded.AcUnit
+import androidx.compose.material.icons.rounded.Celebration
 import androidx.compose.material.icons.rounded.Wallpaper
 import androidx.compose.material.icons.rounded.WaterDrop
 import androidx.compose.material3.AlertDialog
@@ -76,6 +77,7 @@ import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.data.LocationHelper
 import com.example.data.SeasonAndTimeEngine
+import com.example.domain.HolidayEvent
 import com.example.domain.Season
 import com.example.domain.TimeOfDayPreset
 import com.example.domain.WeatherCondition
@@ -104,6 +106,8 @@ fun HomeScreen(
     onSelectWeather: (WeatherCondition?) -> Unit,
     onSelectTimeAuto: () -> Unit,
     onSelectTimePreset: (TimeOfDayPreset) -> Unit,
+    onSelectHoliday: (HolidayEvent?) -> Unit,
+    onLaunchFireworks: () -> Unit,
     onToggleSound: () -> Unit
 ) {
     val context = LocalContext.current
@@ -346,17 +350,59 @@ fun HomeScreen(
                                 overflow = TextOverflow.Ellipsis
                             )
                         }
-                        if (settings.enableAmbientSound && (env.primarySeason == Season.WINTER || weather.condition == WeatherCondition.SNOW) && settings.enableSleighBells) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            if (env.activeHoliday != HolidayEvent.NONE) {
+                                Surface(
+                                    shape = RoundedCornerShape(14.dp),
+                                    color = Color(env.activeHoliday.accentColor).copy(alpha = 0.22f),
+                                    border = BorderStroke(1.dp, Color(env.activeHoliday.accentColor).copy(alpha = 0.65f))
+                                ) {
+                                    Text(
+                                        text = env.activeHoliday.shortLabelRu,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = SnowText,
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                                    )
+                                }
+                            } else if (settings.enableAmbientSound && (env.primarySeason == Season.WINTER || weather.condition == WeatherCondition.SNOW) && settings.enableSleighBells) {
+                                Surface(
+                                    shape = RoundedCornerShape(14.dp),
+                                    color = GlassLight
+                                ) {
+                                    Text(
+                                        text = "Снег · бубенцы",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = HearthAmber,
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                                    )
+                                }
+                            }
                             Surface(
-                                shape = RoundedCornerShape(14.dp),
-                                color = GlassLight
-                            ) {
-                                Text(
-                                    text = "Снег · бубенцы",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = HearthAmber,
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                                shape = CircleShape,
+                                color = GlassLight,
+                                border = BorderStroke(
+                                    1.dp,
+                                    if (env.activeHoliday != HolidayEvent.NONE) {
+                                        Color(env.activeHoliday.accentColor).copy(alpha = 0.7f)
+                                    } else FrostedBorder
                                 )
+                            ) {
+                                IconButton(
+                                    onClick = onLaunchFireworks,
+                                    modifier = Modifier.testTag("home_fireworks_button")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Celebration,
+                                        contentDescription = "Запустить салют",
+                                        tint = if (env.activeHoliday != HolidayEvent.NONE) {
+                                            Color(env.activeHoliday.accentColor)
+                                        } else HearthAmber,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                }
                             }
                         }
                     }
@@ -446,7 +492,31 @@ fun HomeScreen(
                         }
                     }
 
-                    Spacer(Modifier.height(12.dp))
+                    // Quick Auto / Manual Holiday celebration selector
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        HomeQuickChip(
+                            label = "Праздник: Авто",
+                            selected = settings.enableHolidayEvents && settings.autoHoliday,
+                            onClick = { onSelectHoliday(null) },
+                            tag = "home_holiday_auto"
+                        )
+                        HolidayEvent.entries.forEach { holiday ->
+                            val isSelected = !settings.autoHoliday && settings.manualHoliday == holiday
+                            HomeQuickChip(
+                                label = holiday.shortLabelRu,
+                                selected = isSelected,
+                                onClick = { onSelectHoliday(holiday) },
+                                tag = "home_holiday_${holiday.name.lowercase()}"
+                            )
+                        }
+                    }
+
+                    Spacer(Modifier.height(10.dp))
 
                     Button(
                         onClick = onInstallWallpaper,
