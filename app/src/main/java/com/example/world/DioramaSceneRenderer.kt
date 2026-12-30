@@ -527,36 +527,38 @@ class DioramaSceneRenderer(
             canvas.drawCircle(sx, sy, 2.5f * unitScale, fxPaint)
         }
 
-        // Festive twinkling fairy lights on central square pine (ALL active holidays!)
+        // Festive twinkling fairy lights & star topper on central square pine ONLY during active holidays
         val holiday = env.activeHoliday
         val isHoliday = holiday != HolidayEvent.NONE
-        val festiveBoost = if (isHoliday) 1.0f else (env.seasonWeight(Season.WINTER) * 0.65f + 0.35f)
-        val px = mapX(WorldMap.centralPine.x)
-        val py = mapY(WorldMap.centralPine.y)
-        val pineBulbs = if (isHoliday) 14 else 7
-        val activePalette = if (isHoliday) holiday.palette else defaultPinePalette
-        for (i in 0 until pineBulbs) {
-            val ang = i * 0.85f
-            val rx = (4f + (i % 4) * 4.5f) * unitScale * sin(ang * 1.6f)
-            val ry = ((i - pineBulbs * 0.5f) * (24f / pineBulbs)) * unitScale
-            val twinkle = 0.42f + 0.58f * sin(elapsedSec * 3.4f + i * 1.6f).coerceAtLeast(0f)
-            val alpha = (factor * festiveBoost * twinkle * 240f).toInt().coerceIn(0, 250)
-            val c = activePalette[i % activePalette.size]
-            fxPaint.color = Color.argb(alpha, Color.red(c), Color.green(c), Color.blue(c))
-            canvas.drawCircle(px + rx, py + ry, (if (isHoliday) 2.2f else 1.8f) * unitScale, fxPaint)
-        }
+        if (isHoliday) {
+            val px = mapX(WorldMap.centralPine.x)
+            val py = mapY(WorldMap.centralPine.y)
+            val pineBulbs = 14
+            val activePalette = holiday.palette
+            for (i in 0 until pineBulbs) {
+                val ang = i * 0.85f
+                val rx = (4f + (i % 4) * 4.5f) * unitScale * sin(ang * 1.6f)
+                val ry = ((i - pineBulbs * 0.5f) * (24f / pineBulbs)) * unitScale
+                val twinkle = 0.42f + 0.58f * sin(elapsedSec * 3.4f + i * 1.6f).coerceAtLeast(0f)
+                val alpha = (factor * twinkle * 240f).toInt().coerceIn(0, 250)
+                val c = activePalette[i % activePalette.size]
+                fxPaint.color = Color.argb(alpha, Color.red(c), Color.green(c), Color.blue(c))
+                canvas.drawCircle(px + rx, py + ry, 2.2f * unitScale, fxPaint)
+            }
 
-        // Shining golden star topper on the central pine for New Year / Christmas!
-        if (holiday == HolidayEvent.NEW_YEAR || holiday == HolidayEvent.CHRISTMAS) {
-            val starY = py - 15f * unitScale
-            val starPulse = 0.85f + 0.15f * sin(elapsedSec * 4.5f)
-            RenderCache.drawCircleGlow(canvas, px, starY, 14f * unitScale * starPulse, RenderCache.warmGlow, 185)
-            fxPaint.color = Color.argb(255, 255, 246, 198)
-            canvas.drawCircle(px, starY, 3.2f * unitScale, fxPaint)
+            // Shining golden star topper on the central pine for New Year / Christmas!
+            if (holiday == HolidayEvent.NEW_YEAR || holiday == HolidayEvent.CHRISTMAS) {
+                val starY = py - 15f * unitScale
+                val starPulse = 0.85f + 0.15f * sin(elapsedSec * 4.5f)
+                RenderCache.drawCircleGlow(canvas, px, starY, 14f * unitScale * starPulse, RenderCache.warmGlow, 185)
+                fxPaint.color = Color.argb(255, 255, 246, 198)
+                canvas.drawCircle(px, starY, 3.2f * unitScale, fxPaint)
+            }
         }
 
         // Themed holiday garland strings along all 4 cottage eaves
         if (isHoliday) {
+            val activePalette = holiday.palette
             for (sIdx in holidayEaveSpans.indices) {
                 val span = holidayEaveSpans[sIdx]
                 val ax = span[0]
@@ -597,10 +599,6 @@ class DioramaSceneRenderer(
             Color.argb(22, 118, 224, 152),
             Color.argb(22, 102, 178, 248),
             Color.argb(20, 166, 126, 240)
-        )
-        private val defaultPinePalette = intArrayOf(
-            Color.rgb(255, 224, 132),
-            Color.rgb(255, 168, 98)
         )
         private val holidayEaveSpans = arrayOf(
             floatArrayOf(0.540f, 0.342f, 0.610f, 0.348f),

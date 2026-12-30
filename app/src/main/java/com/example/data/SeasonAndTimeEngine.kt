@@ -325,7 +325,7 @@ object SeasonAndTimeEngine {
     }
 
     /**
-     * True during festive winter season (Dec 20 – Jan 10) in the selected city's local date.
+     * True only on exact winter holiday dates (Dec 25, Dec 31, Jan 1, Jan 7) in the selected city's local date.
      */
     fun isHolidayWinterPeriod(
         utcOffsetSeconds: Int? = null,
@@ -334,7 +334,8 @@ object SeasonAndTimeEngine {
         val cal = Calendar.getInstance(resolveTimeZone(utcOffsetSeconds)).apply { timeInMillis = nowMillis }
         val month = cal.get(Calendar.MONTH) // 0=Jan, 11=Dec
         val day = cal.get(Calendar.DAY_OF_MONTH)
-        return (month == Calendar.DECEMBER && day >= 20) || (month == Calendar.JANUARY && day <= 10)
+        return (month == Calendar.DECEMBER && (day == 25 || day == 31)) ||
+            (month == Calendar.JANUARY && (day == 1 || day == 7))
     }
 
     fun ambientWave(timeSec: Float, freq: Float, phase: Float): Float {

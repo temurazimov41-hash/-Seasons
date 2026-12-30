@@ -158,30 +158,26 @@ object HolidayCalendar {
         val day = cal.get(Calendar.DAY_OF_MONTH)
         val mmdd = month * 100 + day
 
-        // Fixed-date major holidays
+        // Fixed-date major holidays — active strictly on the actual holiday date
         return when {
-            mmdd in 1227..1231 || mmdd in 101..105 -> HolidayEvent.NEW_YEAR
-            mmdd in 106..108 || mmdd in 1224..1226 -> HolidayEvent.CHRISTMAS
-            mmdd in 213..215 -> HolidayEvent.VALENTINES
-            mmdd in 307..309 -> HolidayEvent.WOMENS_DAY
-            mmdd in 320..322 -> HolidayEvent.NAVRUZ
-            mmdd in 508..510 -> HolidayEvent.VICTORY_DAY
-            mmdd in 621..624 -> HolidayEvent.SUMMER_SOLSTICE
-            mmdd in 1028..1101 -> HolidayEvent.HALLOWEEN
-            isInWindow(year, month, day, EASTER_DATES) -> HolidayEvent.EASTER
-            isInWindow(year, month, day, EID_DATES) -> HolidayEvent.EID
-            isInWindow(year, month, day, DIWALI_DATES) -> HolidayEvent.DIWALI
-            mmdd in 1220..1223 || mmdd in 109..110 -> HolidayEvent.NEW_YEAR
+            mmdd == 1231 || mmdd == 101 -> HolidayEvent.NEW_YEAR
+            mmdd == 1225 || mmdd == 107 -> HolidayEvent.CHRISTMAS
+            mmdd == 214 -> HolidayEvent.VALENTINES
+            mmdd == 308 -> HolidayEvent.WOMENS_DAY
+            mmdd == 321 -> HolidayEvent.NAVRUZ
+            mmdd == 509 -> HolidayEvent.VICTORY_DAY
+            mmdd == 621 || mmdd == 707 -> HolidayEvent.SUMMER_SOLSTICE
+            mmdd == 1031 -> HolidayEvent.HALLOWEEN
+            isExactDate(year, month, day, EASTER_DATES) -> HolidayEvent.EASTER
+            isExactDate(year, month, day, EID_DATES) -> HolidayEvent.EID
+            isExactDate(year, month, day, DIWALI_DATES) -> HolidayEvent.DIWALI
             else -> HolidayEvent.NONE
         }
     }
 
-    private fun isInWindow(year: Int, month: Int, day: Int, table: Map<Int, List<Pair<Int, Int>>>): Boolean {
+    private fun isExactDate(year: Int, month: Int, day: Int, table: Map<Int, List<Pair<Int, Int>>>): Boolean {
         val entries = table[year] ?: return false
-        val target = month * 31 + day
-        return entries.any { (m, d) ->
-            kotlin.math.abs((m * 31 + d) - target) <= 1
-        }
+        return entries.any { (m, d) -> m == month && d == day }
     }
 
     // Approximate Orthodox / Spring Easter celebration windows (2025-2030)

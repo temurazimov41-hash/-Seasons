@@ -1,0 +1,261 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Живые сезоны / Living Seasons — Политика конфиденциальности / Privacy Policy</title>
+  <style>
+    :root {
+      --bg: #0D1722;
+      --card: rgba(16, 31, 46, 0.90);
+      --border: rgba(220, 235, 247, 0.16);
+      --text: #F3F7FA;
+      --muted: #BBD0E0;
+      --dim: #8AA4B8;
+      --amber: #F3B562;
+      --amber-soft: rgba(243, 181, 98, 0.14);
+      --cyan: #9ACAE2;
+    }
+
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif;
+      background:
+        radial-gradient(circle at 12% 0%, rgba(154, 202, 226, 0.10), transparent 36%),
+        radial-gradient(circle at 88% 10%, rgba(243, 181, 98, 0.10), transparent 34%),
+        var(--bg);
+      color: var(--text);
+      line-height: 1.65;
+      padding: 36px 20px 64px;
+    }
+
+    .container {
+      max-width: 840px;
+      margin: 0 auto;
+    }
+
+    .header {
+      margin-bottom: 24px;
+      padding-bottom: 20px;
+      border-bottom: 1px solid var(--border);
+    }
+
+    .lang-nav {
+      display: inline-flex;
+      gap: 8px;
+      margin-bottom: 16px;
+    }
+
+    .lang-btn {
+      appearance: none;
+      border: 1px solid var(--border);
+      background: rgba(14, 27, 39, 0.8);
+      color: var(--muted);
+      padding: 8px 16px;
+      border-radius: 999px;
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
+      text-decoration: none;
+      transition: background 0.15s, border-color 0.15s, color 0.15s;
+    }
+
+    .lang-btn.active,
+    .lang-btn:hover {
+      background: var(--amber-soft);
+      border-color: rgba(243, 181, 98, 0.6);
+      color: var(--amber);
+    }
+
+    h1 {
+      font-size: clamp(1.7rem, 3.6vw, 2.3rem);
+      font-weight: 800;
+      letter-spacing: -0.02em;
+      margin-bottom: 10px;
+    }
+
+    .meta {
+      font-size: 14px;
+      color: var(--dim);
+    }
+
+    .meta code {
+      color: var(--cyan);
+      background: rgba(154, 202, 226, 0.1);
+      padding: 2px 6px;
+      border-radius: 6px;
+      font-size: 13px;
+    }
+
+    .card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 22px;
+      padding: 28px;
+      margin-top: 20px;
+    }
+
+    h2 {
+      font-size: 1.2rem;
+      color: var(--amber);
+      margin-top: 22px;
+      margin-bottom: 8px;
+    }
+
+    h2:first-child { margin-top: 0; }
+
+    p, li {
+      color: var(--muted);
+      font-size: 15px;
+      margin-bottom: 10px;
+    }
+
+    ul {
+      padding-left: 20px;
+      margin-bottom: 12px;
+    }
+
+    a { color: var(--cyan); }
+
+    .badge {
+      display: inline-block;
+      background: var(--amber-soft);
+      color: var(--amber);
+      border: 1px solid rgba(243, 181, 98, 0.4);
+      border-radius: 999px;
+      padding: 4px 12px;
+      font-size: 12px;
+      font-weight: 600;
+      margin-bottom: 12px;
+    }
+
+    footer {
+      margin-top: 32px;
+      text-align: center;
+      color: var(--dim);
+      font-size: 13px;
+    }
+  </style>
+</head>
+<body>
+  <main class="container">
+    <header class="header">
+      <div class="lang-nav">
+        <a class="lang-btn active" href="#ru">Русский</a>
+        <a class="lang-btn" href="#en">English</a>
+      </div>
+      <h1>Политика конфиденциальности · Privacy Policy</h1>
+      <p class="meta">
+        Живые сезоны / Living Seasons · Package: <code>com.aistudio.livingseasons.xrkmpz</code> ·
+        Version 1.0 · Effective: 30 Dec 2026
+      </p>
+    </header>
+
+    <section id="ru" class="card">
+      <span class="badge">Русский</span>
+      <h2>1. Общие положения</h2>
+      <p>
+        Приложение «Живые сезоны» — это интерактивные живые обои для Android.
+        Мы не требуем создания учётной записи, не показываем рекламу, не используем
+        SDK аналитики, рекламные идентификаторы или трекеры и не продаём данные третьим лицам.
+      </p>
+
+      <h2>2. Какие данные обрабатываются</h2>
+      <ul>
+        <li>
+          <strong>Геолокация (по желанию, только при нажатии кнопки):</strong>
+          разрешения <code>ACCESS_COARSE_LOCATION</code> и <code>ACCESS_FINE_LOCATION</code>
+          используются однократно на переднем плане, чтобы определить город и загрузить погоду.
+          Фоновое отслеживание отсутствует. Город всегда можно выбрать вручную.
+        </li>
+        <li>
+          <strong>Данные погоды (Open-Meteo):</strong>
+          координаты выбранного города передаются по защищённому HTTPS-соединению в
+          <a href="https://open-meteo.com" rel="noopener noreferrer">Open-Meteo</a>
+          для получения температуры, осадков, ветра, влажности, облачности и часового пояса.
+          Персональные данные и идентификаторы устройства не передаются.
+        </li>
+        <li>
+          <strong>Локальные настройки:</strong>
+          выбранный город, кэш прогноза, язык (RU/EN), сезон, эффекты сцены, праздничный режим
+          и громкость звука хранятся исключительно на устройстве (Android DataStore).
+        </li>
+        <li>
+          <strong>Часы и звук без разрешений:</strong>
+          отображение времени использует системные часы Android, а звуки погоды и бубенцов
+          синтезируются прямо на устройстве через <code>AudioTrack</code>.
+          Приложение не перехватывает PIN, пароли, биометрию, уведомления или файлы.
+        </li>
+      </ul>
+
+      <h2>3. Удаление данных</h2>
+      <p>
+        Вы можете удалить сохранённый город, кэш погоды и все настройки внутри приложения:
+        <strong>Настройки → О приложении и приватность → Удалить сохранённый город и данные</strong>,
+        либо через настройки Android (<em>Приложения → Живые сезоны → Хранилище → Очистить данные</em>).
+      </p>
+
+      <h2>4. Контакты</h2>
+      <p>
+        По вопросам приватности свяжитесь с разработчиком:
+        <a href="mailto:temurazimov41@gmail.com">temurazimov41@gmail.com</a>.
+      </p>
+    </section>
+
+    <section id="en" class="card">
+      <span class="badge">English</span>
+      <h2>1. Overview</h2>
+      <p>
+        <strong>Living Seasons</strong> is an interactive live wallpaper app for Android.
+        It requires no account, contains no advertisements, uses no analytics or tracking SDKs,
+        and never sells or rents user data.
+      </p>
+
+      <h2>2. Data Processed</h2>
+      <ul>
+        <li>
+          <strong>Location (optional, foreground-only, user-initiated):</strong>
+          <code>ACCESS_COARSE_LOCATION</code> and <code>ACCESS_FINE_LOCATION</code> are read only
+          when you tap the location button to identify your city for weather updates.
+          There is no background location tracking, and manual city search is always available.
+        </li>
+        <li>
+          <strong>Weather API (Open-Meteo):</strong>
+          the latitude and longitude of your selected city are sent over HTTPS (TLS) to
+          <a href="https://open-meteo.com" rel="noopener noreferrer">Open-Meteo</a>
+          solely to retrieve forecast metrics and time zone. No personal identifiers are transmitted.
+        </li>
+        <li>
+          <strong>Local Preferences:</strong>
+          your city, forecast cache, language (RU/EN), season mode, visual effects, holiday setting,
+          and audio controls are stored locally on your device via Android DataStore.
+        </li>
+        <li>
+          <strong>Zero-Permission Clock &amp; Audio:</strong>
+          time and date come from standard Android system clock APIs, and ambient weather audio
+          is synthesized locally via <code>AudioTrack</code>. The app never intercepts PINs,
+          passwords, biometrics, notifications, or personal files.
+        </li>
+      </ul>
+
+      <h2>3. Data Deletion</h2>
+      <p>
+        Delete your saved city, weather cache, and all preferences inside the app via
+        <strong>Settings → About &amp; privacy → Delete saved city &amp; settings</strong>,
+        or in Android settings (<em>Apps → Living Seasons → Storage → Clear data</em>).
+      </p>
+
+      <h2>4. Contact</h2>
+      <p>
+        For privacy inquiries, contact:
+        <a href="mailto:temurazimov41@gmail.com">temurazimov41@gmail.com</a>.
+      </p>
+    </section>
+
+    <footer>
+      Живые сезоны / Living Seasons · Zero Ads · Zero Tracking · Open-Meteo HTTPS
+    </footer>
+  </main>
+</body>
+</html>

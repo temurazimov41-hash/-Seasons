@@ -1,21 +1,26 @@
-# Add project specific ProGuard rules here.
-# You can control the set of applied configuration files using the
-# proguardFiles setting in build.gradle.
-#
-# For more details, see
-#   http://developer.android.com/guide/developing/tools/proguard.html
+# Keep rules for Living Seasons release builds (when R8 minification is enabled)
 
-# If your project uses WebView with JS, uncomment the following
-# and specify the fully qualified class name to the JavaScript interface
-# class:
-#-keepclassmembers class fqcn.of.javascript.interface.for.webview {
-#   public *;
-#}
+# Preserve Moshi generated adapters and weather DTOs
+-keep class com.squareup.moshi.** { *; }
+-keep @com.squareup.moshi.JsonClass class * { *; }
+-keep class com.example.data.OpenMeteoResponse { *; }
+-keep class com.example.data.CurrentWeatherDto { *; }
+-keep class com.example.data.DailyWeatherDto { *; }
+-keep class com.example.data.GeocodingResponse { *; }
+-keep class com.example.data.GeocodingResultDto { *; }
 
-# Uncomment this to preserve the line number information for
-# debugging stack traces.
-#-keepattributes SourceFile,LineNumberTable
+# Keep Retrofit interfaces and generic signatures
+-keepattributes Signature, InnerClasses, EnclosingMethod
+-keepattributes RuntimeVisibleAnnotations, RuntimeVisibleParameterAnnotations
+-keepclassmembers,allowshrinking,allowobfuscation interface * {
+    @retrofit2.http.* <methods>;
+}
 
-# If you keep the line number information, uncomment this to
-# hide the original source file name.
-#-renamesourcefileattribute SourceFile
+# Suppress harmless optional warnings from OkHttp
+-dontwarn okhttp3.**
+-dontwarn okio.**
+-dontwarn retrofit2.**
+
+# Preserve WallpaperService and JobService entry points
+-keep class com.example.wallpaper.LivingSeasonsWallpaperService { *; }
+-keep class com.example.data.WeatherSyncJobService { *; }
