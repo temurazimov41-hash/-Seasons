@@ -148,7 +148,7 @@ object HolidayCalendar {
         nowMillis: Long = System.currentTimeMillis()
     ): HolidayEvent {
         val tz = if (utcOffsetSeconds != null) {
-            SimpleTimeZone(utcOffsetSeconds * 1000, "CITY")
+            SimpleTimeZone(utcOffsetSeconds.coerceIn(-64800, 64800) * 1000, "CITY")
         } else {
             TimeZone.getDefault()
         }

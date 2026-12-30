@@ -1,7 +1,11 @@
 package com.example.ui
 
 import android.app.Application
+import android.content.BroadcastReceiver
 import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.os.Build
 import android.os.PowerManager
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -54,7 +58,8 @@ data class MainUiState(
     val isSearchingCities: Boolean = false,
     val diagnostics: DiagnosticsSnapshot = DiagnosticsSnapshot(),
     val showPreviewClockOverlay: Boolean = true,
-    val fireworkTriggerSeq: Int = 0
+    val fireworkTriggerSeq: Int = 0,
+    val currentTimeMillis: Long = System.currentTimeMillis()
 )
 
 class MainViewModel(application: Application) : AndroidViewModel(application) {
@@ -79,11 +84,33 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private val minuteTick = MutableStateFlow(System.currentTimeMillis())
 
+    // Zero-permission system broadcasts keep clock & date locked to Android OS across all devices
+    private val timeBroadcastReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            minuteTick.value = System.currentTimeMillis()
+        }
+    }
+
     init {
-        // Periodic time-of-day sync tick (every 15s)
+        val timeFilter = IntentFilter().apply {
+            addAction(Intent.ACTION_TIME_TICK)
+            addAction(Intent.ACTION_TIME_CHANGED)
+            addAction(Intent.ACTION_TIMEZONE_CHANGED)
+        }
+        runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                application.registerReceiver(timeBroadcastReceiver, timeFilter, Context.RECEIVER_NOT_EXPORTED)
+            } else {
+                application.registerReceiver(timeBroadcastReceiver, timeFilter)
+            }
+        }
+
+        // Minute-boundary aligned backup tick in case a vendor ROM throttles broadcasts
         viewModelScope.launch {
             while (true) {
-                delay(15_000L)
+                val now = System.currentTimeMillis()
+                val delayMs = (60_000L - (now % 60_000L) + 50L).coerceIn(1_000L, 60_050L)
+                delay(delayMs)
                 minuteTick.value = System.currentTimeMillis()
             }
         }
@@ -94,15 +121,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 settingsRepo.settingsFlow,
                 settingsRepo.cachedWeatherFlow,
                 minuteTick
-            ) { settings, cachedWeather, _ ->
-                settings to (cachedWeather ?: WeatherData.initialEmpty(settings.city))
-            }.collect { (settings, weather) ->
+            ) { settings, cachedWeather, nowMs ->
+                Triple(settings, cachedWeather ?: WeatherData.initialEmpty(settings.city), nowMs)
+            }.collect { (settings, weather, nowMs) ->
                 val cur = _uiState.value
                 val env = buildEnv(settings = settings, weather = weather)
                 _uiState.value = cur.copy(
                     settings = settings,
                     weather = weather,
-                    environment = env
+                    environment = env,
+                    currentTimeMillis = nowMs
                 )
             }
         }
@@ -112,6 +140,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             val initialSettings = settingsRepo.settingsFlow.first()
             refreshWeather(initialSettings.city)
         }
+    }
+
+    override fun onCleared() {
+        runCatching { getApplication<Application>().unregisterReceiver(timeBroadcastReceiver) }
+        super.onCleared()
     }
 
     fun onAppResumed() {

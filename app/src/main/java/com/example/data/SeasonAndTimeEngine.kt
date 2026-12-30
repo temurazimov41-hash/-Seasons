@@ -9,12 +9,39 @@ import com.example.domain.Season
 import com.example.domain.TimeOfDayPhase
 import com.example.domain.UserSettings
 import com.example.domain.WeatherData
+import java.text.SimpleDateFormat
 import java.util.Calendar
+import java.util.Date
+import java.util.Locale
+import java.util.SimpleTimeZone
+import java.util.TimeZone
 import kotlin.math.PI
 import kotlin.math.cos
+import kotlin.math.floor
 import kotlin.math.sin
 
 object SeasonAndTimeEngine {
+
+    private val RU_LOCALE: Locale = Locale.forLanguageTag("ru-RU")
+
+    fun resolveTimeZone(utcOffsetSeconds: Int?): TimeZone {
+        return if (utcOffsetSeconds != null) {
+            val clampedMs = utcOffsetSeconds.coerceIn(-64800, 64800) * 1000
+            SimpleTimeZone(clampedMs, "CITY")
+        } else {
+            TimeZone.getDefault()
+        }
+    }
+
+    fun localDayKey(
+        utcOffsetSeconds: Int? = null,
+        nowMillis: Long = System.currentTimeMillis()
+    ): Int {
+        val cal = Calendar.getInstance(resolveTimeZone(utcOffsetSeconds)).apply {
+            timeInMillis = nowMillis
+        }
+        return cal.get(Calendar.YEAR) * 1000 + cal.get(Calendar.DAY_OF_YEAR)
+    }
 
     data class SeasonBlend(
         val primary: Season,
@@ -28,12 +55,7 @@ object SeasonAndTimeEngine {
         utcOffsetSeconds: Int? = null,
         nowMillis: Long = System.currentTimeMillis()
     ): SeasonBlend {
-        val tz = if (utcOffsetSeconds != null) {
-            java.util.SimpleTimeZone(utcOffsetSeconds * 1000, "CITY")
-        } else {
-            java.util.TimeZone.getDefault()
-        }
-        val cal = Calendar.getInstance(tz).apply { timeInMillis = nowMillis }
+        val cal = Calendar.getInstance(resolveTimeZone(utcOffsetSeconds)).apply { timeInMillis = nowMillis }
         val dayOfYear = cal.get(Calendar.DAY_OF_YEAR)
         val totalDays = cal.getActualMaximum(Calendar.DAY_OF_YEAR).toFloat()
 
@@ -92,12 +114,7 @@ object SeasonAndTimeEngine {
         utcOffsetSeconds: Int? = null,
         nowMillis: Long = System.currentTimeMillis()
     ): Float {
-        val tz = if (utcOffsetSeconds != null) {
-            java.util.SimpleTimeZone(utcOffsetSeconds * 1000, "CITY")
-        } else {
-            java.util.TimeZone.getDefault()
-        }
-        val cal = Calendar.getInstance(tz).apply { timeInMillis = nowMillis }
+        val cal = Calendar.getInstance(resolveTimeZone(utcOffsetSeconds)).apply { timeInMillis = nowMillis }
         val hour = cal.get(Calendar.HOUR_OF_DAY)
         val minute = cal.get(Calendar.MINUTE)
         val second = cal.get(Calendar.SECOND)
@@ -201,11 +218,12 @@ object SeasonAndTimeEngine {
     }
 
     fun formatClock(hourFloat: Float, use24Hour: Boolean): Pair<String, String> {
-        val totalMinutes = ((hourFloat * 60f).toInt() % 1440 + 1440) % 1440
+        val safeHour = if (hourFloat.isFinite()) hourFloat else 0f
+        val totalMinutes = ((floor(safeHour.toDouble() * 60.0 + 0.01).toInt()) % 1440 + 1440) % 1440
         val h24 = totalMinutes / 60
         val m = totalMinutes % 60
         return if (use24Hour) {
-            String.format("%02d:%02d", h24, m) to ""
+            String.format(Locale.US, "%02d:%02d", h24, m) to ""
         } else {
             val h12 = when {
                 h24 == 0 -> 12
@@ -213,7 +231,7 @@ object SeasonAndTimeEngine {
                 else -> h24
             }
             val suffix = if (h24 < 12) "AM" else "PM"
-            String.format("%d:%02d", h12, m) to suffix
+            String.format(Locale.US, "%d:%02d", h12, m) to suffix
         }
     }
 
@@ -221,13 +239,11 @@ object SeasonAndTimeEngine {
         utcOffsetSeconds: Int? = null,
         nowMillis: Long = System.currentTimeMillis()
     ): String {
-        val fmt = java.text.SimpleDateFormat("EEE, d MMMM", java.util.Locale.forLanguageTag("ru-RU"))
-        fmt.timeZone = if (utcOffsetSeconds != null) {
-            java.util.SimpleTimeZone(utcOffsetSeconds * 1000, "CITY")
-        } else {
-            java.util.TimeZone.getDefault()
+        val fmt = SimpleDateFormat("EEE, d MMMM", RU_LOCALE)
+        fmt.timeZone = resolveTimeZone(utcOffsetSeconds)
+        return fmt.format(Date(nowMillis)).replaceFirstChar {
+            if (it.isLowerCase()) it.titlecase(RU_LOCALE) else it.toString()
         }
-        return fmt.format(java.util.Date(nowMillis)).replaceFirstChar { it.uppercase() }
     }
 
     fun resolvePresetHour(
@@ -310,12 +326,7 @@ object SeasonAndTimeEngine {
         utcOffsetSeconds: Int? = null,
         nowMillis: Long = System.currentTimeMillis()
     ): Boolean {
-        val tz = if (utcOffsetSeconds != null) {
-            java.util.SimpleTimeZone(utcOffsetSeconds * 1000, "CITY")
-        } else {
-            java.util.TimeZone.getDefault()
-        }
-        val cal = Calendar.getInstance(tz).apply { timeInMillis = nowMillis }
+        val cal = Calendar.getInstance(resolveTimeZone(utcOffsetSeconds)).apply { timeInMillis = nowMillis }
         val month = cal.get(Calendar.MONTH) // 0=Jan, 11=Dec
         val day = cal.get(Calendar.DAY_OF_MONTH)
         return (month == Calendar.DECEMBER && day >= 20) || (month == Calendar.JANUARY && day <= 10)

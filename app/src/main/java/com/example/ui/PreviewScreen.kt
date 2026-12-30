@@ -108,8 +108,9 @@ fun PreviewScreen(
         offset = Offset(0f, 3f),
         blurRadius = 12f
     )
-    val dateLabel = remember(env.weather.utcOffsetSeconds, state.weather.updatedAtMillis) {
-        SeasonAndTimeEngine.formatDate(env.weather.utcOffsetSeconds)
+    val dayKey = SeasonAndTimeEngine.localDayKey(env.weather.utcOffsetSeconds, state.currentTimeMillis)
+    val dateLabel = remember(env.weather.utcOffsetSeconds, dayKey) {
+        SeasonAndTimeEngine.formatDate(env.weather.utcOffsetSeconds, state.currentTimeMillis)
     }
 
     Box(modifier = Modifier.fillMaxSize()) {
@@ -216,7 +217,7 @@ fun PreviewScreen(
                 ) {
                     if (settings.showDate) {
                         Text(
-                            text = dateLabel.replaceFirstChar { it.uppercase() },
+                            text = dateLabel,
                             style = MaterialTheme.typography.titleMedium.copy(shadow = inkShadow),
                             color = inkColor.copy(alpha = 0.92f)
                         )

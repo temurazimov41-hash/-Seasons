@@ -7,10 +7,14 @@ import android.media.AudioFormat
 import android.media.AudioManager
 import android.media.AudioTrack
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import android.os.Process
 import com.example.domain.EnvironmentState
 import com.example.domain.Season
 import com.example.domain.TimeOfDayPhase
 import com.example.domain.WeatherCondition
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.exp
@@ -18,22 +22,21 @@ import kotlin.math.sin
 import kotlin.random.Random
 
 /**
- * Low-CPU real-time procedural stereo ambient soundscape synthesizer using Android AudioTrack.
- * Generates:
- *  - Soft snow drift & winter wind bed with gentle stereo panning
- *  - Delicate distant New Year sleigh bells (harmonic metallic micro-chime clusters)
- *  - Cozy rain patter & storm wind + spatially panned distant rolling thunder
- *  - Gentle seasonal nature breeze, faint summer night crickets, and stereo spring birds
- * Integrates AudioFocusRequest so incoming calls, alarms, or music players pause/duck cleanly.
+ * Zero-permission, low-CPU real-time procedural stereo ambient soundscape synthesizer using
+ * Android AudioTrack. Works completely offline across all Android models (API 24–37+):
+ *  - Multi-sample-rate (native / 22050 / 44100 / 48000 Hz) and stereo-to-mono fallback
+ *  - Explicit AudioTrack initialization check and automatic recovery on output route changes
+ *  - Dedicated AUDIO thread priority to avoid stuttering on big.LITTLE / budget devices
+ *  - Safe AudioFocus handling with API 24/25 & 26+ support and graceful OEM fallback
+ *  - Session token synchronization so rapid toggles or lifecycle events never overlap tracks
  */
 class AmbientSoundEngine(context: Context? = null) {
 
-    private val sampleRate = 22050
-    private val chunkFrames = 1024 // ~46ms chunks for smooth fades & low latency
-    private val audioManager = context?.applicationContext?.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+    private val audioManager =
+        context?.applicationContext?.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private val stateLock = Any()
 
-    @Volatile
-    private var running = false
     @Volatile
     private var latestEnv: EnvironmentState? = null
     @Volatile
@@ -47,8 +50,20 @@ class AmbientSoundEngine(context: Context? = null) {
     @Volatile
     private var hasAudioFocus = true
 
+    private var activeSession: PlaybackSession? = null
     private var workerThread: Thread? = null
     private var focusRequest: AudioFocusRequest? = null
+
+    private class PlaybackSession(
+        val active: AtomicBoolean = AtomicBoolean(true)
+    )
+
+    private data class AudioConfig(
+        val sampleRate: Int,
+        val channelMask: Int,
+        val channelCount: Int,
+        val minBufferBytes: Int
+    )
 
     private val focusChangeListener = AudioManager.OnAudioFocusChangeListener { focusChange ->
         when (focusChange) {
@@ -71,9 +86,17 @@ class AmbientSoundEngine(context: Context? = null) {
     fun updateEnvironment(env: EnvironmentState) {
         latestEnv = env
         val shouldPlay = env.settings.enableAmbientSound && env.settings.soundVolume > 0.01f
-        if (shouldPlay && !running) {
-            start()
-        } else if (!shouldPlay && running) {
+        if (shouldPlay) {
+            val needsStart = synchronized(stateLock) {
+                activeSession?.active?.get() != true || workerThread?.isAlive != true
+            }
+            if (needsStart) {
+                start()
+            } else if (!hasAudioFocus && isDeviceInNormalAudioMode()) {
+                // Re-try focus cleanly if a previous call/transient loss has cleared
+                requestFocus()
+            }
+        } else {
             stop()
         }
     }
@@ -95,91 +118,231 @@ class AmbientSoundEngine(context: Context? = null) {
     }
 
     fun start() {
-        if (running) return
-        requestFocus()
-        running = true
-        workerThread = Thread(::renderLoop, "AmbientSoundThread").apply {
-            priority = Thread.MIN_PRIORITY + 1
-            isDaemon = true
-            start()
+        synchronized(stateLock) {
+            if (activeSession?.active?.get() == true && workerThread?.isAlive == true) return
+            activeSession?.active?.set(false)
+            workerThread?.interrupt()
+
+            requestFocusLocked()
+            val session = PlaybackSession()
+            activeSession = session
+            workerThread = Thread({ renderLoop(session) }, "AmbientSoundThread").apply {
+                isDaemon = true
+                start()
+            }
         }
     }
 
     fun stop() {
-        running = false
-        val t = workerThread
-        workerThread = null
-        t?.interrupt()
-        abandonFocus()
+        synchronized(stateLock) {
+            activeSession?.active?.set(false)
+            activeSession = null
+            workerThread?.interrupt()
+            workerThread = null
+            abandonFocusLocked()
+        }
+    }
+
+    private fun isDeviceInNormalAudioMode(): Boolean {
+        val am = audioManager ?: return true
+        val mode = runCatching { am.mode }.getOrDefault(AudioManager.MODE_NORMAL)
+        return mode == AudioManager.MODE_NORMAL
     }
 
     private fun requestFocus() {
-        val am = audioManager ?: return
+        synchronized(stateLock) {
+            requestFocusLocked()
+        }
+    }
+
+    private fun requestFocusLocked() {
+        val am = audioManager ?: run {
+            hasAudioFocus = true
+            focusGainMultiplier = 1f
+            return
+        }
         val attrs = AudioAttributes.Builder()
             .setUsage(AudioAttributes.USAGE_MEDIA)
             .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
             .build()
-        val res = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val req = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
-                .setAudioAttributes(attrs)
-                .setOnAudioFocusChangeListener(focusChangeListener)
-                .build()
-            focusRequest = req
-            am.requestAudioFocus(req)
-        } else {
-            @Suppress("DEPRECATION")
-            am.requestAudioFocus(
-                focusChangeListener,
-                AudioManager.STREAM_MUSIC,
-                AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK
-            )
+
+        val result = runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                val req = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
+                    .setAudioAttributes(attrs)
+                    .setAcceptsDelayedFocusGain(true)
+                    .setOnAudioFocusChangeListener(focusChangeListener, mainHandler)
+                    .build()
+                focusRequest = req
+                am.requestAudioFocus(req)
+            } else {
+                @Suppress("DEPRECATION")
+                am.requestAudioFocus(
+                    focusChangeListener,
+                    AudioManager.STREAM_MUSIC,
+                    AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK
+                )
+            }
+        }.getOrDefault(AudioManager.AUDIOFOCUS_REQUEST_FAILED)
+
+        when (result) {
+            AudioManager.AUDIOFOCUS_REQUEST_GRANTED -> {
+                hasAudioFocus = true
+                focusGainMultiplier = 1f
+            }
+            AudioManager.AUDIOFOCUS_REQUEST_DELAYED -> {
+                // Wait for AUDIOFOCUS_GAIN callback when system permits playback
+                hasAudioFocus = false
+                focusGainMultiplier = 0f
+            }
+            else -> {
+                // On some OEM ROMs or virtual devices, focus requests may fail even when idle.
+                // Stay silent during real calls/ringing, otherwise allow quiet media playback.
+                val idle = isDeviceInNormalAudioMode()
+                hasAudioFocus = idle
+                focusGainMultiplier = if (idle) 1f else 0f
+            }
         }
-        hasAudioFocus = res == AudioManager.AUDIOFOCUS_REQUEST_GRANTED
-        focusGainMultiplier = if (hasAudioFocus) 1f else 0f
     }
 
-    private fun abandonFocus() {
+    private fun abandonFocusLocked() {
         val am = audioManager ?: return
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            focusRequest?.let { am.abandonAudioFocusRequest(it) }
-            focusRequest = null
-        } else {
-            @Suppress("DEPRECATION")
-            am.abandonAudioFocus(focusChangeListener)
+        runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                focusRequest?.let { am.abandonAudioFocusRequest(it) }
+                focusRequest = null
+            } else {
+                @Suppress("DEPRECATION")
+                am.abandonAudioFocus(focusChangeListener)
+            }
         }
     }
 
-    private fun renderLoop() {
-        val minBuf = AudioTrack.getMinBufferSize(
-            sampleRate,
-            AudioFormat.CHANNEL_OUT_STEREO,
-            AudioFormat.ENCODING_PCM_16BIT
-        ).coerceAtLeast(chunkFrames * 8)
+    private fun createBestAudioTrack(): Pair<AudioTrack, AudioConfig>? {
+        val nativeSr = runCatching {
+            AudioTrack.getNativeOutputSampleRate(AudioManager.STREAM_MUSIC)
+        }.getOrDefault(0)
 
-        val track = runCatching {
-            AudioTrack.Builder()
-                .setAudioAttributes(
-                    AudioAttributes.Builder()
-                        .setUsage(AudioAttributes.USAGE_MEDIA)
-                        .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
-                        .build()
-                )
-                .setAudioFormat(
-                    AudioFormat.Builder()
-                        .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
-                        .setSampleRate(sampleRate)
-                        .setChannelMask(AudioFormat.CHANNEL_OUT_STEREO)
-                        .build()
-                )
-                .setBufferSizeInBytes(minBuf)
-                .setTransferMode(AudioTrack.MODE_STREAM)
-                .build()
-        }.getOrNull() ?: run {
-            running = false
-            return
+        val candidateRates = LinkedHashSet<Int>(4).apply {
+            add(22050)
+            if (nativeSr in 22050..48000) add(nativeSr)
+            add(44100)
+            add(48000)
         }
+        val candidateChannels = intArrayOf(
+            AudioFormat.CHANNEL_OUT_STEREO,
+            AudioFormat.CHANNEL_OUT_MONO
+        )
 
-        val pcm = ShortArray(chunkFrames * 2) // interleaved stereo L, R
+        val attrs = AudioAttributes.Builder()
+            .setUsage(AudioAttributes.USAGE_MEDIA)
+            .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+            .build()
+
+        for (channelMask in candidateChannels) {
+            val channelCount = if (channelMask == AudioFormat.CHANNEL_OUT_STEREO) 2 else 1
+            for (sr in candidateRates) {
+                val minBuf = runCatching {
+                    AudioTrack.getMinBufferSize(sr, channelMask, AudioFormat.ENCODING_PCM_16BIT)
+                }.getOrDefault(AudioTrack.ERROR)
+                if (minBuf <= 0) continue
+
+                val bytesPerFrame = channelCount * 2
+                val targetChunkFrames = if (sr >= 44100) 2048 else 1024
+                val bufferBytes = minBuf.coerceAtLeast(targetChunkFrames * bytesPerFrame * 4)
+
+                val track = runCatching {
+                    AudioTrack.Builder()
+                        .setAudioAttributes(attrs)
+                        .setAudioFormat(
+                            AudioFormat.Builder()
+                                .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                                .setSampleRate(sr)
+                                .setChannelMask(channelMask)
+                                .build()
+                        )
+                        .setBufferSizeInBytes(bufferBytes)
+                        .setTransferMode(AudioTrack.MODE_STREAM)
+                        .build()
+                }.getOrNull()
+
+                if (track != null && track.state == AudioTrack.STATE_INITIALIZED) {
+                    return track to AudioConfig(
+                        sampleRate = sr,
+                        channelMask = channelMask,
+                        channelCount = channelCount,
+                        minBufferBytes = bufferBytes
+                    )
+                } else {
+                    runCatching { track?.release() }
+                }
+            }
+        }
+        return null
+    }
+
+    private fun renderLoop(session: PlaybackSession) {
+        runCatching { Process.setThreadPriority(Process.THREAD_PRIORITY_AUDIO) }
+
+        var restartAttempts = 0
+        try {
+            while (session.active.get() && !Thread.currentThread().isInterrupted) {
+                val created = createBestAudioTrack()
+                if (created == null) {
+                    restartAttempts++
+                    if (restartAttempts >= MAX_INIT_RETRIES) {
+                        clearSessionIfCurrent(session)
+                        return
+                    }
+                    Thread.sleep(250L * restartAttempts)
+                    continue
+                }
+
+                val (track, config) = created
+                val needsRebuild = streamSession(session, track, config)
+                if (!needsRebuild || !session.active.get()) {
+                    return
+                }
+
+                // Output device likely changed (e.g. Bluetooth/headphones) — cleanly rebuild track
+                restartAttempts++
+                if (restartAttempts >= MAX_INIT_RETRIES) {
+                    clearSessionIfCurrent(session)
+                    return
+                }
+                Thread.sleep(180L)
+            }
+        } catch (_: InterruptedException) {
+            // Clean exit on stop()
+        } finally {
+            clearSessionIfCurrent(session)
+        }
+    }
+
+    private fun clearSessionIfCurrent(session: PlaybackSession) {
+        synchronized(stateLock) {
+            if (activeSession === session) {
+                session.active.set(false)
+                activeSession = null
+                workerThread = null
+                abandonFocusLocked()
+            }
+        }
+    }
+
+    /**
+     * Streams synthesized ambient audio until stopped.
+     * Returns true if the AudioTrack hit a recoverable error (e.g. ERROR_DEAD_OBJECT) and should be rebuilt.
+     */
+    private fun streamSession(
+        session: PlaybackSession,
+        track: AudioTrack,
+        config: AudioConfig
+    ): Boolean {
+        val sampleRate = config.sampleRate
+        val channelCount = config.channelCount
+        val chunkFrames = if (sampleRate >= 44100) 2048 else 1024
+        val pcm = ShortArray(chunkFrames * channelCount)
         val rng = Random(2026)
 
         // Independent L/R pink-noise filter state for natural stereo width
@@ -190,7 +353,8 @@ class AmbientSoundEngine(context: Context? = null) {
         var snowLpL = 0f; var snowHpPrevL = 0f
         var snowLpR = 0f; var snowHpPrevR = 0f
 
-        // Smooth envelope gains
+        // Smooth envelope gains scaled to sample rate so fades sound identical at 22k/44.1k/48k Hz
+        val smooth = (17.64f / sampleRate).coerceIn(0.0002f, 0.002f)
         var gWind = 0f
         var gSnow = 0f
         var gRain = 0f
@@ -223,10 +387,13 @@ class AmbientSoundEngine(context: Context? = null) {
 
         var sampleIndex = 0L
         val invSr = 1f / sampleRate
+        val dropProbScale = 22050f * invSr
 
         try {
-            track.play()
-            while (running && !Thread.currentThread().isInterrupted) {
+            val started = runCatching { track.play() }.isSuccess
+            if (!started) return true
+
+            while (session.active.get() && !Thread.currentThread().isInterrupted) {
                 val env = latestEnv
                 if (env == null || !hasAudioFocus) {
                     Thread.sleep(80)
@@ -262,11 +429,10 @@ class AmbientSoundEngine(context: Context? = null) {
 
                 if (bellChimePending) {
                     bellChimePending = false
-                    val notes = floatArrayOf(2093f, 2637f, 3136f, 3520f)
                     val vol = bellsVol.coerceAtLeast(0.28f)
                     for (v in 0 until 2) {
                         bellAge[v] = -v * 0.12f
-                        bellFreq[v] = notes[rng.nextInt(notes.size)]
+                        bellFreq[v] = CHIME_NOTES[rng.nextInt(CHIME_NOTES.size)]
                         bellGain[v] = 0.068f * vol
                         bellPan[v] = 0.22f + rng.nextFloat() * 0.56f
                     }
@@ -282,7 +448,6 @@ class AmbientSoundEngine(context: Context? = null) {
                     val t = sampleIndex * invSr
                     sampleIndex++
 
-                    val smooth = 0.0008f
                     gMaster += (targetMaster - gMaster) * smooth
                     gSnow += (targetSnow - gSnow) * smooth
                     gRain += (targetRain - gRain) * smooth
@@ -330,8 +495,9 @@ class AmbientSoundEngine(context: Context? = null) {
                     if (rainLevel > 0.01f) {
                         rainLpL += (whiteL - rainLpL) * 0.35f
                         rainLpR += (whiteR - rainLpR) * 0.35f
-                        val dropL = if (rng.nextFloat() < 0.0040f * rainLevel) (rng.nextFloat() - 0.5f) * 0.30f else 0f
-                        val dropR = if (rng.nextFloat() < 0.0040f * rainLevel) (rng.nextFloat() - 0.5f) * 0.30f else 0f
+                        val dropChance = 0.0040f * rainLevel * dropProbScale
+                        val dropL = if (rng.nextFloat() < dropChance) (rng.nextFloat() - 0.5f) * 0.30f else 0f
+                        val dropR = if (rng.nextFloat() < dropChance) (rng.nextFloat() - 0.5f) * 0.30f else 0f
                         outL += (rainLpL * 0.22f + pinkL * 0.44f + dropL) * rainLevel * 0.56f
                         outR += (rainLpR * 0.22f + pinkR * 0.44f + dropR) * rainLevel * 0.56f
                     }
@@ -341,7 +507,7 @@ class AmbientSoundEngine(context: Context? = null) {
                         thunderAge += invSr
                         val attack = (thunderAge / 0.18f).coerceIn(0f, 1f)
                         val decay = exp(-thunderAge * 0.85f)
-                        val rumble = (whiteL + whiteR) * 0.45f + sin(t * 38f * 2f * PI.toFloat()) * 0.15f
+                        val rumble = (whiteL + whiteR) * 0.45f + sin(t * 38f * TWO_PI) * 0.15f
                         thunderLp += (rumble - thunderLp) * 0.014f
                         val tOut = thunderLp * attack * decay * 1.45f
                         outL += tOut * (1f - thunderPan * 0.65f)
@@ -352,26 +518,25 @@ class AmbientSoundEngine(context: Context? = null) {
                     if (fireworkAge < 1.35f) {
                         fireworkAge += invSr
                         val thumpEnv = exp(-fireworkAge * 6.5f)
-                        val thumpRaw = (whiteL + whiteR) * 0.38f + sin(2f * PI.toFloat() * 88f * fireworkAge) * 0.22f
+                        val thumpRaw = (whiteL + whiteR) * 0.38f + sin(TWO_PI * 88f * fireworkAge) * 0.22f
                         fireworkLp += (thumpRaw - fireworkLp) * 0.065f
-                        val crackle = if (fireworkAge in 0.08f..0.85f && rng.nextFloat() < 0.025f) {
+                        val crackle = if (fireworkAge in 0.08f..0.85f && rng.nextFloat() < 0.025f * dropProbScale) {
                             (rng.nextFloat() - 0.5f) * 0.38f * exp(-(fireworkAge - 0.08f) * 3.0f)
                         } else 0f
                         val fOut = fireworkLp * thumpEnv * 0.72f + crackle
-                        outL += fOut * cos(fireworkPan * PI.toFloat() * 0.5f)
-                        outR += fOut * sin(fireworkPan * PI.toFloat() * 0.5f)
+                        outL += fOut * cos(fireworkPan * HALF_PI)
+                        outR += fOut * sin(fireworkPan * HALF_PI)
                     }
 
                     // Delicate distant New Year sleigh bells
                     if (bellsAllowed) {
                         nextBellCountdown -= invSr
                         if (nextBellCountdown <= 0f) {
-                            val notes = floatArrayOf(2093f, 2349f, 2637f, 3136f, 3520f)
                             val count = if (rng.nextFloat() < 0.55f) 2 else 3
                             val clusterPan = 0.2f + rng.nextFloat() * 0.6f
                             for (v in 0 until count) {
                                 bellAge[v] = -v * (0.11f + rng.nextFloat() * 0.09f)
-                                bellFreq[v] = notes[rng.nextInt(notes.size)] * (0.985f + rng.nextFloat() * 0.03f)
+                                bellFreq[v] = BELL_NOTES[rng.nextInt(BELL_NOTES.size)] * (0.985f + rng.nextFloat() * 0.03f)
                                 bellGain[v] = (0.045f + rng.nextFloat() * 0.025f) * bellsVol
                                 bellPan[v] = (clusterPan + (v - 1) * 0.12f).coerceIn(0.1f, 0.9f)
                             }
@@ -385,13 +550,13 @@ class AmbientSoundEngine(context: Context? = null) {
                             if (ba >= 0f) {
                                 val f = bellFreq[v]
                                 val envBell = (ba / 0.008f).coerceIn(0f, 1f) * exp(-ba * 2.8f)
-                                val tone = sin(2f * PI.toFloat() * f * ba) * 0.55f +
-                                    sin(2f * PI.toFloat() * (f * 1.503f) * ba) * 0.28f * exp(-ba * 3.8f) +
-                                    sin(2f * PI.toFloat() * (f * 2.012f) * ba) * 0.17f * exp(-ba * 5.2f)
+                                val tone = sin(TWO_PI * f * ba) * 0.55f +
+                                    sin(TWO_PI * (f * 1.503f) * ba) * 0.28f * exp(-ba * 3.8f) +
+                                    sin(TWO_PI * (f * 2.012f) * ba) * 0.17f * exp(-ba * 5.2f)
                                 val s = tone * envBell * bellGain[v]
                                 val p = bellPan[v]
-                                outL += s * cos(p * PI.toFloat() * 0.5f)
-                                outR += s * sin(p * PI.toFloat() * 0.5f)
+                                outL += s * cos(p * HALF_PI)
+                                outR += s * sin(p * HALF_PI)
                             }
                         }
                     }
@@ -401,9 +566,9 @@ class AmbientSoundEngine(context: Context? = null) {
                         if (env.nightFactor > 0.55f && env.primarySeason == Season.SUMMER) {
                             cricketPhase += invSr
                             val pulse = if ((cricketPhase % 1.4f) < 0.25f) {
-                                sin(2f * PI.toFloat() * 34f * cricketPhase).coerceAtLeast(0f)
+                                sin(TWO_PI * 34f * cricketPhase).coerceAtLeast(0f)
                             } else 0f
-                            val cSample = sin(2f * PI.toFloat() * 3850f * t) * pulse * 0.016f
+                            val cSample = sin(TWO_PI * 3850f * t) * pulse * 0.016f
                             outL += cSample * 0.38f
                             outR += cSample * 0.86f
                         } else if (env.nightFactor < 0.5f && (env.primarySeason == Season.SPRING || env.primarySeason == Season.SUMMER)) {
@@ -419,27 +584,41 @@ class AmbientSoundEngine(context: Context? = null) {
                                 birdAge += invSr
                                 val chirpF = birdBaseFreq + sin(birdAge * 42f) * 320f
                                 val chirpEnv = sin((birdAge / 0.24f) * PI.toFloat())
-                                val bSample = sin(2f * PI.toFloat() * chirpF * birdAge) * chirpEnv * 0.024f
-                                outL += bSample * cos(birdPan * PI.toFloat() * 0.5f)
-                                outR += bSample * sin(birdPan * PI.toFloat() * 0.5f)
+                                val bSample = sin(TWO_PI * chirpF * birdAge) * chirpEnv * 0.024f
+                                outL += bSample * cos(birdPan * HALF_PI)
+                                outR += bSample * sin(birdPan * HALF_PI)
                             }
                         }
                     }
 
                     val mixedL = (outL * gMaster).coerceIn(-0.92f, 0.92f)
                     val mixedR = (outR * gMaster).coerceIn(-0.92f, 0.92f)
-                    pcm[i * 2] = (mixedL * 32767f).toInt().toShort()
-                    pcm[i * 2 + 1] = (mixedR * 32767f).toInt().toShort()
+                    if (channelCount == 2) {
+                        pcm[i * 2] = (mixedL * 32767f).toInt().toShort()
+                        pcm[i * 2 + 1] = (mixedR * 32767f).toInt().toShort()
+                    } else {
+                        pcm[i] = (((mixedL + mixedR) * 0.5f) * 32767f).toInt().toShort()
+                    }
                 }
 
-                track.write(pcm, 0, chunkFrames * 2)
+                val written = runCatching { track.write(pcm, 0, pcm.size) }.getOrDefault(AudioTrack.ERROR)
+                if (written < 0) {
+                    return true
+                }
             }
-        } catch (_: InterruptedException) {
-            // Clean thread exit
+            return false
         } finally {
             runCatching { track.pause() }
             runCatching { track.flush() }
             runCatching { track.release() }
         }
+    }
+
+    private companion object {
+        const val MAX_INIT_RETRIES = 4
+        const val TWO_PI = (2.0 * PI).toFloat()
+        const val HALF_PI = (0.5 * PI).toFloat()
+        val CHIME_NOTES = floatArrayOf(2093f, 2637f, 3136f, 3520f)
+        val BELL_NOTES = floatArrayOf(2093f, 2349f, 2637f, 3136f, 3520f)
     }
 }

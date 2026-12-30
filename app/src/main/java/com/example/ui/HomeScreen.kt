@@ -340,7 +340,11 @@ fun HomeScreen(
                                 color = SnowText
                             )
                             val syncInfo = if (settings.autoWeather) {
-                                formatWeatherSyncLabel(state.weather.updatedAtMillis, state.weather.isCachedOffline)
+                                formatWeatherSyncLabel(
+                                    state.weather.updatedAtMillis,
+                                    state.weather.isCachedOffline,
+                                    settings.use24HourClock
+                                )
                             } else "вручную"
                             Text(
                                 text = "$clockLabel · ${env.phase.labelRu} · ${weather.condition.labelRu} · $syncInfo",
@@ -711,9 +715,14 @@ fun weatherConditionIcon(condition: WeatherCondition): ImageVector = when (condi
     WeatherCondition.STORM -> Icons.Outlined.Thunderstorm
 }
 
-fun formatWeatherSyncLabel(updatedMillis: Long, isOffline: Boolean): String {
+fun formatWeatherSyncLabel(
+    updatedMillis: Long,
+    isOffline: Boolean,
+    use24Hour: Boolean = true
+): String {
     if (updatedMillis <= 0L) return "нет данных"
-    val fmt = SimpleDateFormat("HH:mm", Locale.forLanguageTag("ru-RU"))
+    val pattern = if (use24Hour) "HH:mm" else "h:mm a"
+    val fmt = SimpleDateFormat(pattern, Locale.US)
     val timeStr = fmt.format(Date(updatedMillis))
     return if (isOffline) "кэш $timeStr" else "обн. $timeStr"
 }
