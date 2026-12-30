@@ -2,6 +2,11 @@ package com.example.domain
 
 import kotlin.math.roundToInt
 
+enum class AppLanguage(val labelNative: String, val shortCode: String, val bcp47: String) {
+    RU("Русский", "RU", "ru-RU"),
+    EN("English", "EN", "en-US")
+}
+
 enum class Season(val labelRu: String, val accentHex: Long) {
     WINTER("Зима", 0xFF9ACAE2),
     SPRING("Весна", 0xFF77B49B),
@@ -186,7 +191,8 @@ data class UserSettings(
     val enableAmbientSound: Boolean = true,
     val enableSleighBells: Boolean = true,
     val soundVolume: Float = 0.55f,
-    val bellsVolume: Float = 0.35f
+    val bellsVolume: Float = 0.35f,
+    val language: AppLanguage = AppLanguage.RU
 )
 
 data class EnvironmentState(

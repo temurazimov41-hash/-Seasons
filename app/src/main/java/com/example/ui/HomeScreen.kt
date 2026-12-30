@@ -70,17 +70,17 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.example.R
 import com.example.data.LocationHelper
 import com.example.data.SeasonAndTimeEngine
 import com.example.domain.HolidayEvent
 import com.example.domain.Season
 import com.example.domain.TimeOfDayPreset
 import com.example.domain.WeatherCondition
+import com.example.ui.i18n.AppStrings
+import com.example.ui.i18n.LocalAppStrings
 import com.example.ui.theme.AlpineInk
 import com.example.ui.theme.FrostedBorder
 import com.example.ui.theme.GlassDark
@@ -108,8 +108,10 @@ fun HomeScreen(
     onSelectTimePreset: (TimeOfDayPreset) -> Unit,
     onSelectHoliday: (HolidayEvent?) -> Unit,
     onLaunchFireworks: () -> Unit,
-    onToggleSound: () -> Unit
+    onToggleSound: () -> Unit,
+    onToggleLanguage: () -> Unit
 ) {
+    val s = LocalAppStrings.current
     val context = LocalContext.current
     var showCompatibilityDialog by remember { mutableStateOf(false) }
     var showLocationRationale by remember { mutableStateOf(false) }
@@ -121,7 +123,7 @@ fun HomeScreen(
         if (granted) {
             onRequestLocation()
         } else {
-            onLocationError("Доступ к геолокации отклонён — выберите город вручную")
+            onLocationError(s.statusLocationDenied)
         }
     }
 
@@ -174,7 +176,7 @@ fun HomeScreen(
                         )
                         Spacer(Modifier.width(7.dp))
                         Text(
-                            text = env.primarySeason.labelRu,
+                            text = s.seasonLabel(env.primarySeason),
                             style = MaterialTheme.typography.labelLarge,
                             color = SnowText,
                             maxLines = 1
@@ -182,13 +184,13 @@ fun HomeScreen(
                         Spacer(Modifier.width(7.dp))
                         Icon(
                             imageVector = weatherConditionIcon(weather.condition),
-                            contentDescription = weather.condition.labelRu,
+                            contentDescription = s.weatherLabel(weather.condition),
                             tint = HearthAmber,
                             modifier = Modifier.size(16.dp)
                         )
                         Spacer(Modifier.width(4.dp))
                         Text(
-                            text = "$tempLabel · ${settings.city.name}",
+                            text = "$tempLabel · ${s.cityName(settings.city)}",
                             style = MaterialTheme.typography.labelMedium,
                             color = MistText,
                             maxLines = 1,
@@ -210,7 +212,7 @@ fun HomeScreen(
                                     imageVector = if (state.weather.isCachedOffline && state.weather.updatedAtMillis == 0L) {
                                         Icons.Outlined.CloudOff
                                     } else Icons.Outlined.Refresh,
-                                    contentDescription = stringResource(R.string.action_refresh),
+                                    contentDescription = s.actionRefresh,
                                     tint = SnowText,
                                     modifier = Modifier.size(18.dp)
                                 )
@@ -246,7 +248,7 @@ fun HomeScreen(
                             } else {
                                 Icon(
                                     imageVector = Icons.Outlined.MyLocation,
-                                    contentDescription = "Погода по геолокации",
+                                    contentDescription = s.homeLocationDesc,
                                     tint = HearthAmber,
                                     modifier = Modifier.size(20.dp)
                                 )
@@ -267,7 +269,7 @@ fun HomeScreen(
                                 imageVector = if (settings.enableAmbientSound) {
                                     Icons.AutoMirrored.Rounded.VolumeUp
                                 } else Icons.AutoMirrored.Rounded.VolumeOff,
-                                contentDescription = if (settings.enableAmbientSound) "Выключить звук" else "Включить звук",
+                                contentDescription = if (settings.enableAmbientSound) s.homeSoundOnDesc else s.homeSoundOffDesc,
                                 tint = if (settings.enableAmbientSound) HearthAmber else MistText,
                                 modifier = Modifier.size(20.dp)
                             )
@@ -285,7 +287,7 @@ fun HomeScreen(
                         ) {
                             Icon(
                                 imageVector = Icons.Outlined.Info,
-                                contentDescription = stringResource(R.string.action_compatibility),
+                                contentDescription = s.actionCompatibility,
                                 tint = SnowText,
                                 modifier = Modifier.size(20.dp)
                             )
@@ -335,52 +337,47 @@ fun HomeScreen(
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = stringResource(R.string.app_name),
+                                text = s.appName,
                                 style = MaterialTheme.typography.displayMedium,
-                                color = SnowText
+                                color = SnowText,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                             val syncInfo = if (settings.autoWeather) {
                                 formatWeatherSyncLabel(
                                     state.weather.updatedAtMillis,
                                     state.weather.isCachedOffline,
-                                    settings.use24HourClock
+                                    settings.use24HourClock,
+                                    s
                                 )
-                            } else "вручную"
+                            } else s.homeManualSync
                             Text(
-                                text = "$clockLabel · ${env.phase.labelRu} · ${weather.condition.labelRu} · $syncInfo",
+                                text = "$clockLabel · ${s.phaseLabel(env.phase)} · ${s.weatherLabel(weather.condition)} · $syncInfo",
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MistText,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
                         }
+                        Spacer(Modifier.width(8.dp))
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
-                            if (env.activeHoliday != HolidayEvent.NONE) {
-                                Surface(
-                                    shape = RoundedCornerShape(14.dp),
-                                    color = Color(env.activeHoliday.accentColor).copy(alpha = 0.22f),
-                                    border = BorderStroke(1.dp, Color(env.activeHoliday.accentColor).copy(alpha = 0.65f))
+                            Surface(
+                                shape = CircleShape,
+                                color = GlassLight,
+                                border = BorderStroke(1.dp, HearthAmber.copy(alpha = 0.55f))
+                            ) {
+                                IconButton(
+                                    onClick = onToggleLanguage,
+                                    modifier = Modifier.testTag("home_language_toggle_button")
                                 ) {
                                     Text(
-                                        text = env.activeHoliday.shortLabelRu,
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = SnowText,
-                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
-                                    )
-                                }
-                            } else if (settings.enableAmbientSound && (env.primarySeason == Season.WINTER || weather.condition == WeatherCondition.SNOW) && settings.enableSleighBells) {
-                                Surface(
-                                    shape = RoundedCornerShape(14.dp),
-                                    color = GlassLight
-                                ) {
-                                    Text(
-                                        text = "Снег · бубенцы",
-                                        style = MaterialTheme.typography.labelSmall,
+                                        text = settings.language.shortCode,
+                                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
                                         color = HearthAmber,
-                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                                        maxLines = 1
                                     )
                                 }
                             }
@@ -400,7 +397,7 @@ fun HomeScreen(
                                 ) {
                                     Icon(
                                         imageVector = Icons.Rounded.Celebration,
-                                        contentDescription = "Запустить салют",
+                                        contentDescription = s.homeLaunchFireworksDesc,
                                         tint = if (env.activeHoliday != HolidayEvent.NONE) {
                                             Color(env.activeHoliday.accentColor)
                                         } else HearthAmber,
@@ -408,6 +405,37 @@ fun HomeScreen(
                                     )
                                 }
                             }
+                        }
+                    }
+
+                    if (env.activeHoliday != HolidayEvent.NONE) {
+                        Spacer(Modifier.height(6.dp))
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = Color(env.activeHoliday.accentColor).copy(alpha = 0.2f),
+                            border = BorderStroke(1.dp, Color(env.activeHoliday.accentColor).copy(alpha = 0.6f))
+                        ) {
+                            Text(
+                                text = "${s.holidayShortLabel(env.activeHoliday)} · ${s.holidaySubtitle(env.activeHoliday)}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = SnowText,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                            )
+                        }
+                    } else if (settings.enableAmbientSound && (env.primarySeason == Season.WINTER || weather.condition == WeatherCondition.SNOW) && settings.enableSleighBells) {
+                        Spacer(Modifier.height(6.dp))
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = GlassLight
+                        ) {
+                            Text(
+                                text = s.homeSnowBellsBadge,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = HearthAmber,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                            )
                         }
                     }
 
@@ -421,14 +449,14 @@ fun HomeScreen(
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         HomeQuickChip(
-                            label = "Сезон: Авто",
+                            label = s.homeSeasonAuto,
                             selected = settings.autoSeason,
                             onClick = { onSelectSeason(null) },
                             tag = "home_season_auto"
                         )
                         Season.entries.forEach { season ->
                             HomeQuickChip(
-                                label = season.labelRu,
+                                label = s.seasonLabel(season),
                                 selected = !settings.autoSeason && settings.manualSeason == season,
                                 onClick = { onSelectSeason(season) },
                                 tag = "home_season_${season.name.lowercase()}"
@@ -444,7 +472,7 @@ fun HomeScreen(
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         HomeQuickChip(
-                            label = "Погода: Авто",
+                            label = s.homeWeatherAuto,
                             selected = settings.autoWeather,
                             onClick = { onSelectWeather(null) },
                             tag = "home_weather_auto"
@@ -458,7 +486,7 @@ fun HomeScreen(
                             WeatherCondition.FOG
                         ).forEach { cond ->
                             HomeQuickChip(
-                                label = cond.labelRu,
+                                label = s.weatherLabel(cond),
                                 selected = !settings.autoWeather && settings.manualWeather == cond,
                                 onClick = { onSelectWeather(cond) },
                                 tag = "home_weather_${cond.name.lowercase()}"
@@ -474,7 +502,7 @@ fun HomeScreen(
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         HomeQuickChip(
-                            label = "Время: Авто",
+                            label = s.homeTimeAuto,
                             selected = settings.autoTimeOfDay,
                             onClick = onSelectTimeAuto,
                             tag = "home_time_auto"
@@ -488,7 +516,7 @@ fun HomeScreen(
                             val isSelected = !settings.autoTimeOfDay &&
                                 kotlin.math.abs(settings.manualHour - targetHour) < 0.75f
                             HomeQuickChip(
-                                label = preset.labelRu,
+                                label = s.presetLabel(preset),
                                 selected = isSelected,
                                 onClick = { onSelectTimePreset(preset) },
                                 tag = "home_time_${preset.name.lowercase()}"
@@ -504,7 +532,7 @@ fun HomeScreen(
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         HomeQuickChip(
-                            label = "Праздник: Авто",
+                            label = s.homeHolidayAuto,
                             selected = settings.enableHolidayEvents && settings.autoHoliday,
                             onClick = { onSelectHoliday(null) },
                             tag = "home_holiday_auto"
@@ -512,7 +540,7 @@ fun HomeScreen(
                         HolidayEvent.entries.forEach { holiday ->
                             val isSelected = !settings.autoHoliday && settings.manualHoliday == holiday
                             HomeQuickChip(
-                                label = holiday.shortLabelRu,
+                                label = s.holidayShortLabel(holiday),
                                 selected = isSelected,
                                 onClick = { onSelectHoliday(holiday) },
                                 tag = "home_holiday_${holiday.name.lowercase()}"
@@ -541,7 +569,7 @@ fun HomeScreen(
                         )
                         Spacer(Modifier.width(8.dp))
                         Text(
-                            text = stringResource(R.string.action_install_wallpaper),
+                            text = s.actionInstallWallpaper,
                             style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
                         )
                     }
@@ -571,7 +599,7 @@ fun HomeScreen(
                             )
                             Spacer(Modifier.width(6.dp))
                             Text(
-                                text = stringResource(R.string.action_preview),
+                                text = s.actionPreview,
                                 style = MaterialTheme.typography.labelLarge
                             )
                         }
@@ -595,7 +623,7 @@ fun HomeScreen(
                             )
                             Spacer(Modifier.width(6.dp))
                             Text(
-                                text = stringResource(R.string.action_settings),
+                                text = s.actionSettings,
                                 style = MaterialTheme.typography.labelLarge
                             )
                         }
@@ -611,7 +639,7 @@ fun HomeScreen(
             containerColor = GlassDarkHeavy,
             title = {
                 Text(
-                    text = stringResource(R.string.lockscreen_note_title),
+                    text = s.lockscreenNoteTitle,
                     style = MaterialTheme.typography.headlineSmall,
                     color = SnowText
                 )
@@ -619,12 +647,12 @@ fun HomeScreen(
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(
-                        text = stringResource(R.string.lockscreen_note_body),
+                        text = s.lockscreenNoteBody,
                         style = MaterialTheme.typography.bodyMedium,
                         color = MistText
                     )
                     Text(
-                        text = "Проверенные профили: Google Pixel, Samsung Galaxy, Xiaomi/Redmi/POCO, OnePlus. При выключении экрана рендеринг полностью останавливается.",
+                        text = s.compatibilityProfilesNote,
                         style = MaterialTheme.typography.bodyMedium,
                         color = SnowText.copy(alpha = 0.88f)
                     )
@@ -635,7 +663,7 @@ fun HomeScreen(
                     onClick = { showCompatibilityDialog = false },
                     modifier = Modifier.testTag("compatibility_close_button")
                 ) {
-                    Text(stringResource(R.string.action_close), color = HearthAmber)
+                    Text(s.actionClose, color = HearthAmber)
                 }
             }
         )
@@ -645,8 +673,8 @@ fun HomeScreen(
         AlertDialog(
             onDismissRequest = { showLocationRationale = false },
             containerColor = GlassDarkHeavy,
-            title = { Text(stringResource(R.string.location_rationale_title), color = SnowText) },
-            text = { Text(stringResource(R.string.location_rationale_body), color = MistText) },
+            title = { Text(s.locationRationaleTitle, color = SnowText) },
+            text = { Text(s.locationRationaleBody, color = MistText) },
             confirmButton = {
                 TextButton(
                     onClick = {
@@ -659,12 +687,12 @@ fun HomeScreen(
                         )
                     }
                 ) {
-                    Text("Разрешить", color = HearthAmber)
+                    Text(s.actionAllow, color = HearthAmber)
                 }
             },
             dismissButton = {
                 TextButton(onClick = { showLocationRationale = false }) {
-                    Text("Позже", color = MistText)
+                    Text(s.actionLater, color = MistText)
                 }
             }
         )
@@ -718,11 +746,12 @@ fun weatherConditionIcon(condition: WeatherCondition): ImageVector = when (condi
 fun formatWeatherSyncLabel(
     updatedMillis: Long,
     isOffline: Boolean,
-    use24Hour: Boolean = true
+    use24Hour: Boolean = true,
+    strings: AppStrings = AppStrings.RU
 ): String {
-    if (updatedMillis <= 0L) return "нет данных"
+    if (updatedMillis <= 0L) return strings.weatherNoData
     val pattern = if (use24Hour) "HH:mm" else "h:mm a"
     val fmt = SimpleDateFormat(pattern, Locale.US)
     val timeStr = fmt.format(Date(updatedMillis))
-    return if (isOffline) "кэш $timeStr" else "обн. $timeStr"
+    return if (isOffline) "${strings.weatherCachePrefix} $timeStr" else "${strings.weatherUpdatedPrefix} $timeStr"
 }

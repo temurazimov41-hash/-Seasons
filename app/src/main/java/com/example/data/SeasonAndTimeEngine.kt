@@ -1,5 +1,6 @@
 package com.example.data
 
+import com.example.domain.AppLanguage
 import com.example.domain.CalendarModel
 import com.example.domain.EnvironmentState
 import com.example.domain.Hemisphere
@@ -23,6 +24,7 @@ import kotlin.math.sin
 object SeasonAndTimeEngine {
 
     private val RU_LOCALE: Locale = Locale.forLanguageTag("ru-RU")
+    private val EN_LOCALE: Locale = Locale.US
 
     fun resolveTimeZone(utcOffsetSeconds: Int?): TimeZone {
         return if (utcOffsetSeconds != null) {
@@ -237,12 +239,15 @@ object SeasonAndTimeEngine {
 
     fun formatDate(
         utcOffsetSeconds: Int? = null,
-        nowMillis: Long = System.currentTimeMillis()
+        nowMillis: Long = System.currentTimeMillis(),
+        language: AppLanguage = AppLanguage.RU
     ): String {
-        val fmt = SimpleDateFormat("EEE, d MMMM", RU_LOCALE)
+        val locale = if (language == AppLanguage.EN) EN_LOCALE else RU_LOCALE
+        val pattern = if (language == AppLanguage.EN) "EEE, MMMM d" else "EEE, d MMMM"
+        val fmt = SimpleDateFormat(pattern, locale)
         fmt.timeZone = resolveTimeZone(utcOffsetSeconds)
         return fmt.format(Date(nowMillis)).replaceFirstChar {
-            if (it.isLowerCase()) it.titlecase(RU_LOCALE) else it.toString()
+            if (it.isLowerCase()) it.titlecase(locale) else it.toString()
         }
     }
 

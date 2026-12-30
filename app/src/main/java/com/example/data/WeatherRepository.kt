@@ -75,13 +75,13 @@ class WeatherRepository(private val settingsRepository: SettingsRepository) {
         }
     }
 
-    suspend fun searchCities(query: String): Result<List<CityOption>> = withContext(Dispatchers.IO) {
+    suspend fun searchCities(query: String, languageCode: String = "ru"): Result<List<CityOption>> = withContext(Dispatchers.IO) {
         val trimmed = query.trim()
         if (trimmed.length < 2) {
             return@withContext Result.success(CityOption.presets)
         }
         runCatching {
-            val res = geocodingApi.searchCity(name = trimmed)
+            val res = geocodingApi.searchCity(name = trimmed, language = languageCode)
             val remote = res.results.orEmpty().map { dto ->
                 val region = listOfNotNull(dto.admin1, dto.country)
                     .filter { it.isNotBlank() }

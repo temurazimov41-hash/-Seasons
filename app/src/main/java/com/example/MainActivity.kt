@@ -15,6 +15,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -25,6 +26,8 @@ import com.example.ui.HomeScreen
 import com.example.ui.MainViewModel
 import com.example.ui.PreviewScreen
 import com.example.ui.SettingsScreen
+import com.example.ui.i18n.AppStrings
+import com.example.ui.i18n.LocalAppStrings
 import com.example.ui.theme.LivingSeasonsTheme
 import com.example.wallpaper.LivingSeasonsWallpaperService
 
@@ -40,65 +43,70 @@ class MainActivity : ComponentActivity() {
         setContent {
             LivingSeasonsTheme {
                 val state by viewModel.uiState.collectAsStateWithLifecycle()
+                val strings = AppStrings.forLanguage(state.settings.language)
 
-                Box(modifier = Modifier.fillMaxSize()) {
-                    // Shared live miniature diorama runs seamlessly behind Home, Preview, and Settings
-                    DioramaViewport(
-                        environmentState = state.environment,
-                        fireworkTriggerSeq = state.fireworkTriggerSeq,
-                        onDiagnosticsUpdated = viewModel::updateDiagnostics,
-                        modifier = Modifier.fillMaxSize()
-                    )
+                CompositionLocalProvider(LocalAppStrings provides strings) {
+                    Box(modifier = Modifier.fillMaxSize()) {
+                        // Shared live miniature diorama runs seamlessly behind Home, Preview, and Settings
+                        DioramaViewport(
+                            environmentState = state.environment,
+                            fireworkTriggerSeq = state.fireworkTriggerSeq,
+                            onDiagnosticsUpdated = viewModel::updateDiagnostics,
+                            modifier = Modifier.fillMaxSize()
+                        )
 
-                    AnimatedContent(
-                        targetState = state.route,
-                        transitionSpec = { fadeIn() togetherWith fadeOut() },
-                        label = "route_transition"
-                    ) { route ->
-                        when (route) {
-                            AppRoute.HOME -> HomeScreen(
-                                state = state,
-                                onInstallWallpaper = ::launchLiveWallpaperPicker,
-                                onOpenPreview = { viewModel.navigateTo(AppRoute.PREVIEW) },
-                                onOpenSettings = { viewModel.navigateTo(AppRoute.SETTINGS) },
-                                onRefreshWeather = { viewModel.refreshWeather() },
-                                onRequestLocation = { viewModel.locateAndApplyWeather(this@MainActivity) },
-                                onLocationError = viewModel::reportLocationError,
-                                onSelectSeason = viewModel::selectSeasonMode,
-                                onSelectWeather = viewModel::selectWeatherMode,
-                                onSelectTimeAuto = viewModel::selectTimeOfDayAuto,
-                                onSelectTimePreset = viewModel::selectTimeOfDayPreset,
-                                onSelectHoliday = viewModel::selectHolidayMode,
-                                onLaunchFireworks = viewModel::triggerFireworkSalvo,
-                                onToggleSound = viewModel::toggleAmbientSound
-                            )
-                            AppRoute.PREVIEW -> PreviewScreen(
-                                state = state,
-                                onBack = { viewModel.navigateTo(AppRoute.HOME) },
-                                onInstallWallpaper = ::launchLiveWallpaperPicker,
-                                onSelectSeason = viewModel::setPreviewSeason,
-                                onChangeHour = viewModel::setPreviewHour,
-                                onSelectTimePreset = viewModel::selectTimeOfDayPreset,
-                                onSelectWeather = viewModel::setPreviewWeather,
-                                onToggleClock = viewModel::setShowPreviewClock,
-                                onToggleSound = viewModel::toggleAmbientSound
-                            )
-                            AppRoute.SETTINGS -> SettingsScreen(
-                                state = state,
-                                onBack = { viewModel.navigateTo(AppRoute.HOME) },
-                                onUpdateSettings = viewModel::updateSettings,
-                                onSelectCity = viewModel::selectCity,
-                                onSearchCities = viewModel::updateCitySearch,
-                                onRequestLocation = { viewModel.locateAndApplyWeather(this@MainActivity) },
-                                onLocationError = viewModel::reportLocationError,
-                                onSelectTimeAuto = viewModel::selectTimeOfDayAuto,
-                                onSelectTimePreset = viewModel::selectTimeOfDayPreset,
-                                onSetManualHour = { viewModel.setManualHour(it) },
-                                onSelectHoliday = viewModel::selectHolidayMode,
-                                onLaunchFireworks = viewModel::triggerFireworkSalvo,
-                                onRefreshWeather = { viewModel.refreshWeather() },
-                                onDeleteUserData = viewModel::deleteUserData
-                            )
+                        AnimatedContent(
+                            targetState = state.route,
+                            transitionSpec = { fadeIn() togetherWith fadeOut() },
+                            label = "route_transition"
+                        ) { route ->
+                            when (route) {
+                                AppRoute.HOME -> HomeScreen(
+                                    state = state,
+                                    onInstallWallpaper = { launchLiveWallpaperPicker(strings.wallpaperPickerUnavailable) },
+                                    onOpenPreview = { viewModel.navigateTo(AppRoute.PREVIEW) },
+                                    onOpenSettings = { viewModel.navigateTo(AppRoute.SETTINGS) },
+                                    onRefreshWeather = { viewModel.refreshWeather() },
+                                    onRequestLocation = { viewModel.locateAndApplyWeather(this@MainActivity) },
+                                    onLocationError = viewModel::reportLocationError,
+                                    onSelectSeason = viewModel::selectSeasonMode,
+                                    onSelectWeather = viewModel::selectWeatherMode,
+                                    onSelectTimeAuto = viewModel::selectTimeOfDayAuto,
+                                    onSelectTimePreset = viewModel::selectTimeOfDayPreset,
+                                    onSelectHoliday = viewModel::selectHolidayMode,
+                                    onLaunchFireworks = viewModel::triggerFireworkSalvo,
+                                    onToggleSound = viewModel::toggleAmbientSound,
+                                    onToggleLanguage = viewModel::toggleLanguage
+                                )
+                                AppRoute.PREVIEW -> PreviewScreen(
+                                    state = state,
+                                    onBack = { viewModel.navigateTo(AppRoute.HOME) },
+                                    onInstallWallpaper = { launchLiveWallpaperPicker(strings.wallpaperPickerUnavailable) },
+                                    onSelectSeason = viewModel::setPreviewSeason,
+                                    onChangeHour = viewModel::setPreviewHour,
+                                    onSelectTimePreset = viewModel::selectTimeOfDayPreset,
+                                    onSelectWeather = viewModel::setPreviewWeather,
+                                    onToggleClock = viewModel::setShowPreviewClock,
+                                    onToggleSound = viewModel::toggleAmbientSound
+                                )
+                                AppRoute.SETTINGS -> SettingsScreen(
+                                    state = state,
+                                    onBack = { viewModel.navigateTo(AppRoute.HOME) },
+                                    onUpdateSettings = viewModel::updateSettings,
+                                    onSelectLanguage = viewModel::selectLanguage,
+                                    onSelectCity = viewModel::selectCity,
+                                    onSearchCities = viewModel::updateCitySearch,
+                                    onRequestLocation = { viewModel.locateAndApplyWeather(this@MainActivity) },
+                                    onLocationError = viewModel::reportLocationError,
+                                    onSelectTimeAuto = viewModel::selectTimeOfDayAuto,
+                                    onSelectTimePreset = viewModel::selectTimeOfDayPreset,
+                                    onSetManualHour = { viewModel.setManualHour(it) },
+                                    onSelectHoliday = viewModel::selectHolidayMode,
+                                    onLaunchFireworks = viewModel::triggerFireworkSalvo,
+                                    onRefreshWeather = { viewModel.refreshWeather() },
+                                    onDeleteUserData = viewModel::deleteUserData
+                                )
+                            }
                         }
                     }
                 }
@@ -111,7 +119,7 @@ class MainActivity : ComponentActivity() {
         viewModel.onAppResumed()
     }
 
-    private fun launchLiveWallpaperPicker() {
+    private fun launchLiveWallpaperPicker(unavailableMessage: String) {
         val intent = Intent(WallpaperManager.ACTION_CHANGE_LIVE_WALLPAPER).apply {
             putExtra(
                 WallpaperManager.EXTRA_LIVE_WALLPAPER_COMPONENT,
@@ -125,7 +133,7 @@ class MainActivity : ComponentActivity() {
             if (!fallbackOpened) {
                 Toast.makeText(
                     this,
-                    "На этом устройстве выбор живых обоев недоступен из приложения",
+                    unavailableMessage,
                     Toast.LENGTH_LONG
                 ).show()
             }

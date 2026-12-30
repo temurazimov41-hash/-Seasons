@@ -11,6 +11,7 @@ import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.example.domain.AppLanguage
 import com.example.domain.CalendarModel
 import com.example.domain.CityOption
 import com.example.domain.Hemisphere
@@ -70,6 +71,7 @@ class SettingsRepository(private val context: Context) {
         val ENABLE_BELLS = booleanPreferencesKey("enable_bells")
         val SOUND_VOLUME = floatPreferencesKey("sound_volume")
         val BELLS_VOLUME = floatPreferencesKey("bells_volume")
+        val APP_LANGUAGE = stringPreferencesKey("app_language")
 
         // Cached weather
         val W_CITY = stringPreferencesKey("w_city")
@@ -130,7 +132,8 @@ class SettingsRepository(private val context: Context) {
             enableAmbientSound = p[Keys.ENABLE_SOUND] ?: true,
             enableSleighBells = p[Keys.ENABLE_BELLS] ?: true,
             soundVolume = p[Keys.SOUND_VOLUME] ?: 0.55f,
-            bellsVolume = p[Keys.BELLS_VOLUME] ?: 0.35f
+            bellsVolume = p[Keys.BELLS_VOLUME] ?: 0.35f,
+            language = parseEnum(p[Keys.APP_LANGUAGE], AppLanguage.RU)
         )
     }
 
@@ -198,7 +201,8 @@ class SettingsRepository(private val context: Context) {
                 enableAmbientSound = p[Keys.ENABLE_SOUND] ?: true,
                 enableSleighBells = p[Keys.ENABLE_BELLS] ?: true,
                 soundVolume = p[Keys.SOUND_VOLUME] ?: 0.55f,
-                bellsVolume = p[Keys.BELLS_VOLUME] ?: 0.35f
+                bellsVolume = p[Keys.BELLS_VOLUME] ?: 0.35f,
+                language = parseEnum(p[Keys.APP_LANGUAGE], AppLanguage.RU)
             )
             val updated = transform(current)
             p[Keys.CITY_NAME] = updated.city.name
@@ -236,6 +240,7 @@ class SettingsRepository(private val context: Context) {
             p[Keys.ENABLE_BELLS] = updated.enableSleighBells
             p[Keys.SOUND_VOLUME] = updated.soundVolume.coerceIn(0f, 1f)
             p[Keys.BELLS_VOLUME] = updated.bellsVolume.coerceIn(0f, 1f)
+            p[Keys.APP_LANGUAGE] = updated.language.name
         }
     }
 

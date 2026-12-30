@@ -62,15 +62,14 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.example.R
 import com.example.data.SeasonAndTimeEngine
 import com.example.domain.Season
 import com.example.domain.TimeOfDayPreset
 import com.example.domain.WeatherCondition
+import com.example.ui.i18n.LocalAppStrings
 import com.example.ui.theme.AlpineInk
 import com.example.ui.theme.FrostedBorder
 import com.example.ui.theme.GlassDark
@@ -96,6 +95,7 @@ fun PreviewScreen(
     BackHandler(onBack = onBack)
     var panelExpanded by remember { mutableStateOf(true) }
 
+    val s = LocalAppStrings.current
     val env = state.environment
     val settings = state.settings
     val (clockDigits, clockSuffix) = SeasonAndTimeEngine.formatClock(
@@ -109,8 +109,8 @@ fun PreviewScreen(
         blurRadius = 12f
     )
     val dayKey = SeasonAndTimeEngine.localDayKey(env.weather.utcOffsetSeconds, state.currentTimeMillis)
-    val dateLabel = remember(env.weather.utcOffsetSeconds, dayKey) {
-        SeasonAndTimeEngine.formatDate(env.weather.utcOffsetSeconds, state.currentTimeMillis)
+    val dateLabel = remember(env.weather.utcOffsetSeconds, dayKey, settings.language) {
+        SeasonAndTimeEngine.formatDate(env.weather.utcOffsetSeconds, state.currentTimeMillis, settings.language)
     }
 
     Box(modifier = Modifier.fillMaxSize()) {
@@ -142,7 +142,7 @@ fun PreviewScreen(
                     ) {
                         Icon(
                             imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                            contentDescription = stringResource(R.string.action_back),
+                            contentDescription = s.actionBack,
                             tint = SnowText
                         )
                     }
@@ -154,7 +154,7 @@ fun PreviewScreen(
                     border = BorderStroke(1.dp, FrostedBorder)
                 ) {
                     Text(
-                        text = "Предпросмотр · часы системы Android",
+                        text = s.previewTopPill,
                         style = MaterialTheme.typography.labelSmall,
                         color = MistText,
                         modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
@@ -175,7 +175,7 @@ fun PreviewScreen(
                                 imageVector = if (settings.enableAmbientSound) {
                                     Icons.AutoMirrored.Rounded.VolumeUp
                                 } else Icons.AutoMirrored.Rounded.VolumeOff,
-                                contentDescription = if (settings.enableAmbientSound) "Выключить звук" else "Включить звук",
+                                contentDescription = if (settings.enableAmbientSound) s.homeSoundOnDesc else s.homeSoundOffDesc,
                                 tint = if (settings.enableAmbientSound) HearthAmber else MistText
                             )
                         }
@@ -194,7 +194,7 @@ fun PreviewScreen(
                                 imageVector = if (state.showPreviewClockOverlay) {
                                     Icons.Outlined.VisibilityOff
                                 } else Icons.Outlined.Visibility,
-                                contentDescription = "Показать или скрыть часы предпросмотра",
+                                contentDescription = s.previewToggleClockDesc,
                                 tint = SnowText
                             )
                         }
@@ -249,7 +249,7 @@ fun PreviewScreen(
                     ) {
                         Icon(
                             imageVector = weatherConditionIcon(env.weather.condition),
-                            contentDescription = env.weather.condition.labelRu,
+                            contentDescription = s.weatherLabel(env.weather.condition),
                             tint = inkColor,
                             modifier = Modifier.size(18.dp)
                         )
@@ -261,10 +261,10 @@ fun PreviewScreen(
                                     } else "—"
                                 )
                                 append(" · ")
-                                append(env.weather.condition.labelRu)
+                                append(s.weatherLabel(env.weather.condition))
                                 if (settings.showCity) {
                                     append(" · ")
-                                    append(settings.city.name)
+                                    append(s.cityName(settings.city))
                                 }
                             },
                             style = MaterialTheme.typography.bodyMedium.copy(shadow = inkShadow),
@@ -281,13 +281,13 @@ fun PreviewScreen(
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Icon(
                                     imageVector = Icons.Outlined.Air,
-                                    contentDescription = "Ветер",
+                                    contentDescription = s.previewWindDesc,
                                     tint = inkColor.copy(alpha = 0.86f),
                                     modifier = Modifier.size(14.dp)
                                 )
                                 Spacer(Modifier.width(4.dp))
                                 Text(
-                                    text = "${env.weather.windSpeedKmh.roundToInt()} км/ч",
+                                    text = "${env.weather.windSpeedKmh.roundToInt()} ${if (settings.language == com.example.domain.AppLanguage.EN) "km/h" else "км/ч"}",
                                     style = MaterialTheme.typography.labelMedium.copy(shadow = inkShadow),
                                     color = inkColor.copy(alpha = 0.86f)
                                 )
@@ -296,7 +296,7 @@ fun PreviewScreen(
                                 Row(verticalAlignment = Alignment.CenterVertically) {
                                     Icon(
                                         imageVector = Icons.Outlined.WaterDrop,
-                                        contentDescription = "Влажность",
+                                        contentDescription = s.previewHumidityDesc,
                                         tint = inkColor.copy(alpha = 0.86f),
                                         modifier = Modifier.size(14.dp)
                                     )
@@ -335,19 +335,19 @@ fun PreviewScreen(
                     ) {
                         Column {
                             Text(
-                                text = "Сцена: ${env.primarySeason.labelRu} · ${env.phase.labelRu}",
+                                text = "${s.previewScenePrefix}: ${s.seasonLabel(env.primarySeason)} · ${s.phaseLabel(env.phase)}",
                                 style = MaterialTheme.typography.titleMedium,
                                 color = SnowText
                             )
                             Text(
-                                text = "Изменения сразу применяются к сцене и живым обоям",
+                                text = s.previewPanelSubtitle,
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MistText
                             )
                         }
                         Icon(
                             imageVector = if (panelExpanded) Icons.Outlined.ExpandMore else Icons.Outlined.ExpandLess,
-                            contentDescription = "Свернуть или развернуть панель",
+                            contentDescription = s.previewPanelToggleDesc,
                             tint = SnowText
                         )
                     }
@@ -366,14 +366,14 @@ fun PreviewScreen(
                                 horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
                                 SeasonChip(
-                                    label = "Авто",
+                                    label = s.actionAuto,
                                     selected = settings.autoSeason,
                                     onClick = { onSelectSeason(null) },
                                     tag = "preview_season_auto"
                                 )
                                 Season.entries.forEach { season ->
                                     SeasonChip(
-                                        label = season.labelRu,
+                                        label = s.seasonLabel(season),
                                         selected = !settings.autoSeason && settings.manualSeason == season,
                                         onClick = { onSelectSeason(season) },
                                         tag = "preview_season_${season.name.lowercase()}"
@@ -398,9 +398,9 @@ fun PreviewScreen(
                                         Spacer(Modifier.width(6.dp))
                                         Text(
                                             text = if (settings.autoTimeOfDay) {
-                                                "Время суток: $clockDigits (Авто)"
+                                                s.previewTimeAutoLabel(clockDigits)
                                             } else {
-                                                "Время суток: $clockDigits (Вручную)"
+                                                s.previewTimeManualLabel(clockDigits)
                                             },
                                             style = MaterialTheme.typography.labelLarge,
                                             color = SnowText
@@ -408,7 +408,7 @@ fun PreviewScreen(
                                     }
                                     if (!settings.autoTimeOfDay) {
                                         Text(
-                                            text = "Авто",
+                                            text = s.actionAuto,
                                             style = MaterialTheme.typography.labelMedium,
                                             color = HearthAmber,
                                             modifier = Modifier
@@ -436,7 +436,7 @@ fun PreviewScreen(
                                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
                                     SeasonChip(
-                                        label = "Авто",
+                                        label = s.actionAuto,
                                         selected = settings.autoTimeOfDay,
                                         onClick = { onChangeHour(null) },
                                         tag = "preview_time_auto"
@@ -450,7 +450,7 @@ fun PreviewScreen(
                                         val selected = !settings.autoTimeOfDay &&
                                             kotlin.math.abs(settings.manualHour - targetHour) < 0.75f
                                         SeasonChip(
-                                            label = preset.labelRu,
+                                            label = s.presetLabel(preset),
                                             selected = selected,
                                             onClick = { onSelectTimePreset(preset) },
                                             tag = "preview_time_${preset.name.lowercase()}"
@@ -467,7 +467,7 @@ fun PreviewScreen(
                                 horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
                                 SeasonChip(
-                                    label = "Погода API",
+                                    label = s.previewWeatherApiChip,
                                     selected = settings.autoWeather,
                                     onClick = { onSelectWeather(null) },
                                     tag = "preview_weather_auto"
@@ -481,7 +481,7 @@ fun PreviewScreen(
                                     WeatherCondition.STORM
                                 ).forEach { cond ->
                                     SeasonChip(
-                                        label = cond.labelRu,
+                                        label = s.weatherLabel(cond),
                                         selected = !settings.autoWeather && settings.manualWeather == cond,
                                         onClick = { onSelectWeather(cond) },
                                         tag = "preview_weather_${cond.name.lowercase()}"
@@ -510,7 +510,7 @@ fun PreviewScreen(
                                 )
                                 Spacer(Modifier.width(8.dp))
                                 Text(
-                                    text = stringResource(R.string.action_install_wallpaper),
+                                    text = s.actionInstallWallpaper,
                                     style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold)
                                 )
                             }

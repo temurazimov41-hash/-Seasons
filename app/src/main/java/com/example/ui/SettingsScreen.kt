@@ -59,11 +59,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
-import com.example.R
 import com.example.data.LocationHelper
 import com.example.data.SeasonAndTimeEngine
+import com.example.domain.AppLanguage
 import com.example.domain.CalendarModel
 import com.example.domain.CityOption
 import com.example.domain.Hemisphere
@@ -74,6 +73,7 @@ import com.example.domain.TemperatureUnit
 import com.example.domain.TimeOfDayPreset
 import com.example.domain.UserSettings
 import com.example.domain.WeatherCondition
+import com.example.ui.i18n.LocalAppStrings
 import com.example.ui.theme.AlpineInk
 import com.example.ui.theme.FrostedBorder
 import com.example.ui.theme.GlassDarkHeavy
@@ -88,6 +88,7 @@ fun SettingsScreen(
     state: MainUiState,
     onBack: () -> Unit,
     onUpdateSettings: ((UserSettings) -> UserSettings) -> Unit,
+    onSelectLanguage: (AppLanguage) -> Unit,
     onSelectCity: (CityOption) -> Unit,
     onSearchCities: (String) -> Unit,
     onRequestLocation: () -> Unit,
@@ -101,6 +102,7 @@ fun SettingsScreen(
     onDeleteUserData: () -> Unit
 ) {
     BackHandler(onBack = onBack)
+    val s = LocalAppStrings.current
     val context = LocalContext.current
     val settings = state.settings
     var showLocationRationale by remember { mutableStateOf(false) }
@@ -114,7 +116,7 @@ fun SettingsScreen(
         if (granted) {
             onRequestLocation()
         } else {
-            onLocationError("Доступ к геолокации отклонён — выберите город вручную")
+            onLocationError(s.statusLocationDenied)
         }
     }
 
@@ -143,12 +145,12 @@ fun SettingsScreen(
                 ) {
                     Icon(
                         imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                        contentDescription = stringResource(R.string.action_back),
+                        contentDescription = s.actionBack,
                         tint = SnowText
                     )
                 }
                 Text(
-                    text = stringResource(R.string.action_settings),
+                    text = s.actionSettings,
                     style = MaterialTheme.typography.headlineSmall,
                     color = SnowText,
                     modifier = Modifier.weight(1f)
@@ -159,7 +161,7 @@ fun SettingsScreen(
                 ) {
                     Icon(
                         imageVector = Icons.Outlined.Refresh,
-                        contentDescription = stringResource(R.string.action_refresh),
+                        contentDescription = s.actionRefresh,
                         tint = HearthAmber
                     )
                 }
@@ -173,9 +175,44 @@ fun SettingsScreen(
                     .padding(horizontal = 16.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
+                // 0. Language selector (RU / EN)
+                item {
+                    SettingsSectionCard(title = s.settingsLanguageTitle) {
+                        Text(
+                            text = s.settingsLanguageSubtitle,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MistText
+                        )
+                        Spacer(Modifier.height(8.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            AppLanguage.entries.forEach { lang ->
+                                val selected = settings.language == lang
+                                FilterChip(
+                                    selected = selected,
+                                    onClick = { onSelectLanguage(lang) },
+                                    label = { Text("${lang.labelNative} (${lang.shortCode})") },
+                                    colors = FilterChipDefaults.filterChipColors(
+                                        selectedContainerColor = HearthAmber,
+                                        selectedLabelColor = AlpineInk,
+                                        containerColor = GlassLight,
+                                        labelColor = SnowText
+                                    ),
+                                    border = FilterChipDefaults.filterChipBorder(
+                                        enabled = true,
+                                        selected = selected,
+                                        borderColor = FrostedBorder,
+                                        selectedBorderColor = HearthAmber
+                                    ),
+                                    modifier = Modifier.testTag("settings_lang_${lang.name.lowercase()}")
+                                )
+                            }
+                        }
+                    }
+                }
+
                 // 1. Weather & City
                 item {
-                    SettingsSectionCard(title = "Погода и город") {
+                    SettingsSectionCard(title = s.settingsWeatherCityTitle) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically,
@@ -191,12 +228,12 @@ fun SettingsScreen(
                                 Spacer(Modifier.width(8.dp))
                                 Column {
                                     Text(
-                                        text = settings.city.name,
+                                        text = s.cityName(settings.city),
                                         style = MaterialTheme.typography.titleMedium,
                                         color = SnowText
                                     )
                                     Text(
-                                        text = "${settings.city.region} · ${formatWeatherSyncLabel(state.weather.updatedAtMillis, state.weather.isCachedOffline)}",
+                                        text = "${s.cityRegion(settings.city)} · ${formatWeatherSyncLabel(state.weather.updatedAtMillis, state.weather.isCachedOffline, settings.use24HourClock, s)}",
                                         style = MaterialTheme.typography.labelSmall,
                                         color = MistText
                                     )
@@ -222,7 +259,7 @@ fun SettingsScreen(
                                     modifier = Modifier.size(16.dp)
                                 )
                                 Spacer(Modifier.width(4.dp))
-                                Text(if (state.isLocating) "Поиск..." else "Рядом", color = SnowText)
+                                Text(if (state.isLocating) s.settingsSearching else s.settingsNearby, color = SnowText)
                             }
                         }
 
@@ -245,7 +282,7 @@ fun SettingsScreen(
                                 Icon(Icons.Outlined.Search, contentDescription = null, tint = MistText)
                             },
                             placeholder = {
-                                Text("Поиск города (например, Казань)", color = MistText.copy(alpha = 0.7f))
+                                Text(s.settingsCitySearchPlaceholder, color = MistText.copy(alpha = 0.7f))
                             },
                             colors = OutlinedTextFieldDefaults.colors(
                                 focusedBorderColor = HearthAmber,
@@ -272,7 +309,7 @@ fun SettingsScreen(
                                 FilterChip(
                                     selected = selected,
                                     onClick = { onSelectCity(city) },
-                                    label = { Text(city.name, style = MaterialTheme.typography.labelMedium) },
+                                    label = { Text(s.cityName(city), style = MaterialTheme.typography.labelMedium) },
                                     colors = FilterChipDefaults.filterChipColors(
                                         selectedContainerColor = HearthAmber,
                                         selectedLabelColor = AlpineInk,
@@ -295,7 +332,7 @@ fun SettingsScreen(
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Text("Единицы температуры", style = MaterialTheme.typography.bodyMedium, color = SnowText)
+                        Text(s.settingsTempUnits, style = MaterialTheme.typography.bodyMedium, color = SnowText)
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 TemperatureUnit.entries.forEach { unit ->
                                     val sel = settings.temperatureUnit == unit
@@ -316,8 +353,8 @@ fun SettingsScreen(
 
                         Spacer(Modifier.height(6.dp))
                         SettingSwitchRow(
-                            title = "Автоматическая погода",
-                            subtitle = "Использовать реальный прогноз для выбранного города",
+                            title = s.settingsAutoWeatherTitle,
+                            subtitle = s.settingsAutoWeatherSub,
                             checked = settings.autoWeather,
                             onCheckedChange = { checked -> onUpdateSettings { it.copy(autoWeather = checked) } },
                             tag = "settings_auto_weather_switch"
@@ -342,7 +379,7 @@ fun SettingsScreen(
                                     FilterChip(
                                         selected = sel,
                                         onClick = { onUpdateSettings { it.copy(manualWeather = cond) } },
-                                        label = { Text(cond.labelRu) },
+                                        label = { Text(s.weatherLabel(cond)) },
                                         colors = FilterChipDefaults.filterChipColors(
                                             selectedContainerColor = HearthAmber,
                                             selectedLabelColor = AlpineInk,
@@ -364,10 +401,10 @@ fun SettingsScreen(
                         settings.use24HourClock
                     )
                     val clockText = if (clockSuffix.isEmpty()) clockDigits else "$clockDigits $clockSuffix"
-                    SettingsSectionCard(title = "Время суток и атмосфера") {
+                    SettingsSectionCard(title = s.settingsTimeSectionTitle) {
                         SettingSwitchRow(
-                            title = "Автоматическое время",
-                            subtitle = "По часовому поясу выбранного города ($clockText · ${env.phase.labelRu})",
+                            title = s.settingsAutoTimeTitle,
+                            subtitle = s.settingsAutoTimeSub(clockText, s.phaseLabel(env.phase)),
                             checked = settings.autoTimeOfDay,
                             onCheckedChange = { checked ->
                                 if (checked) onSelectTimeAuto()
@@ -393,7 +430,7 @@ fun SettingsScreen(
                                     FilterChip(
                                         selected = sel,
                                         onClick = { onSelectTimePreset(preset) },
-                                        label = { Text(preset.labelRu) },
+                                        label = { Text(s.presetLabel(preset)) },
                                         colors = FilterChipDefaults.filterChipColors(
                                             selectedContainerColor = HearthAmber,
                                             selectedLabelColor = AlpineInk,
@@ -405,7 +442,7 @@ fun SettingsScreen(
                             }
                             Spacer(Modifier.height(6.dp))
                             Text(
-                                text = "Выбранный час: $clockText (${env.phase.labelRu})",
+                                text = s.settingsSelectedHour(clockText, s.phaseLabel(env.phase)),
                                 style = MaterialTheme.typography.labelLarge,
                                 color = SnowText
                             )
@@ -426,10 +463,10 @@ fun SettingsScreen(
 
                 // 2. Seasons
                 item {
-                    SettingsSectionCard(title = "Сезонная система") {
+                    SettingsSectionCard(title = s.settingsSeasonSectionTitle) {
                         SettingSwitchRow(
-                            title = "Автоматический сезон",
-                            subtitle = "Определяется календарём и полушарием",
+                            title = s.settingsAutoSeasonTitle,
+                            subtitle = s.settingsAutoSeasonSub,
                             checked = settings.autoSeason,
                             onCheckedChange = { checked -> onUpdateSettings { it.copy(autoSeason = checked) } },
                             tag = "settings_auto_season_switch"
@@ -447,7 +484,7 @@ fun SettingsScreen(
                                     FilterChip(
                                         selected = sel,
                                         onClick = { onUpdateSettings { it.copy(manualSeason = season) } },
-                                        label = { Text(season.labelRu) },
+                                        label = { Text(s.seasonLabel(season)) },
                                         colors = FilterChipDefaults.filterChipColors(
                                             selectedContainerColor = HearthAmber,
                                             selectedLabelColor = AlpineInk,
@@ -464,14 +501,14 @@ fun SettingsScreen(
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Text("Полушарие", style = MaterialTheme.typography.bodyMedium, color = SnowText)
+                            Text(s.settingsHemisphere, style = MaterialTheme.typography.bodyMedium, color = SnowText)
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 Hemisphere.entries.forEach { h ->
                                     val sel = settings.hemisphere == h
                                     FilterChip(
                                         selected = sel,
                                         onClick = { onUpdateSettings { it.copy(hemisphere = h) } },
-                                        label = { Text(h.labelRu) },
+                                        label = { Text(s.hemisphereLabel(h)) },
                                         colors = FilterChipDefaults.filterChipColors(
                                             selectedContainerColor = HearthAmber,
                                             selectedLabelColor = AlpineInk,
@@ -487,14 +524,14 @@ fun SettingsScreen(
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Text("Календарь", style = MaterialTheme.typography.bodyMedium, color = SnowText)
+                            Text(s.settingsCalendar, style = MaterialTheme.typography.bodyMedium, color = SnowText)
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 CalendarModel.entries.forEach { m ->
                                     val sel = settings.calendarModel == m
                                     FilterChip(
                                         selected = sel,
                                         onClick = { onUpdateSettings { it.copy(calendarModel = m) } },
-                                        label = { Text(if (m == CalendarModel.METEOROLOGICAL) "Метео" else "Астро") },
+                                        label = { Text(s.calendarLabel(m)) },
                                         colors = FilterChipDefaults.filterChipColors(
                                             selectedContainerColor = HearthAmber,
                                             selectedLabelColor = AlpineInk,
@@ -510,24 +547,24 @@ fun SettingsScreen(
 
                 // 3. Visual Effects
                 item {
-                    SettingsSectionCard(title = "Эффекты сцены") {
-                        SettingSwitchRow("Снег", "Падающий снег по погодным данным", settings.enableSnow,
+                    SettingsSectionCard(title = s.settingsEffectsTitle) {
+                        SettingSwitchRow(s.settingsSnowTitle, s.settingsSnowSub, settings.enableSnow,
                             { v -> onUpdateSettings { it.copy(enableSnow = v) } }, "settings_snow_switch")
-                        SettingSwitchRow("Дождь и лужи", "Капли, рябь и зонтики у жителей", settings.enableRain,
+                        SettingSwitchRow(s.settingsRainTitle, s.settingsRainSub, settings.enableRain,
                             { v -> onUpdateSettings { it.copy(enableRain = v) } }, "settings_rain_switch")
-                        SettingSwitchRow("Туман", "Мягкое рассеивание дальнего леса", settings.enableFog,
+                        SettingSwitchRow(s.settingsFogTitle, s.settingsFogSub, settings.enableFog,
                             { v -> onUpdateSettings { it.copy(enableFog = v) } }, "settings_fog_switch")
-                        SettingSwitchRow("Блики и рябь воды", "Солнечное и лунное отражение в озере", settings.enableReflections,
+                        SettingSwitchRow(s.settingsReflectionsTitle, s.settingsReflectionsSub, settings.enableReflections,
                             { v -> onUpdateSettings { it.copy(enableReflections = v) } }, "settings_reflections_switch")
-                        SettingSwitchRow("Мягкие тени", "Направленные тени персонажей", settings.enableShadows,
+                        SettingSwitchRow(s.settingsShadowsTitle, s.settingsShadowsSub, settings.enableShadows,
                             { v -> onUpdateSettings { it.copy(enableShadows = v) } }, "settings_shadows_switch")
-                        SettingSwitchRow("Глубина резкости", "Мягкая рамка миниатюры", settings.enableDepthBlur,
+                        SettingSwitchRow(s.settingsDepthTitle, s.settingsDepthSub, settings.enableDepthBlur,
                             { v -> onUpdateSettings { it.copy(enableDepthBlur = v) } }, "settings_depth_switch")
-                        SettingSwitchRow("Параллакс 3D-макета", "Плавный сдвиг сцены при наклоне и свайпе", settings.enableParallax,
+                        SettingSwitchRow(s.settingsParallaxTitle, s.settingsParallaxSub, settings.enableParallax,
                             { v -> onUpdateSettings { it.copy(enableParallax = v) } }, "settings_parallax_switch")
-                        SettingSwitchRow("Реакция на касания", "Искры, круги на воде, птицы и снежки", settings.enableTouchEffects,
+                        SettingSwitchRow(s.settingsTouchFxTitle, s.settingsTouchFxSub, settings.enableTouchEffects,
                             { v -> onUpdateSettings { it.copy(enableTouchEffects = v) } }, "settings_touch_fx_switch")
-                        SettingSwitchRow("Праздничные события", "Салюты, гирлянды, хоровод и подарки", settings.enableHolidayEvents,
+                        SettingSwitchRow(s.settingsHolidayTitle, s.settingsHolidaySub, settings.enableHolidayEvents,
                             { v -> onUpdateSettings { it.copy(enableHolidayEvents = v) } }, "settings_holiday_switch")
                         if (settings.enableHolidayEvents) {
                             Row(
@@ -539,7 +576,7 @@ fun SettingsScreen(
                                 FilterChip(
                                     selected = settings.autoHoliday,
                                     onClick = { onSelectHoliday(null) },
-                                    label = { Text("Авто (по дате)") },
+                                    label = { Text(s.settingsHolidayAutoChip) },
                                     colors = FilterChipDefaults.filterChipColors(
                                         selectedContainerColor = HearthAmber,
                                         selectedLabelColor = AlpineInk,
@@ -553,7 +590,7 @@ fun SettingsScreen(
                                     FilterChip(
                                         selected = sel,
                                         onClick = { onSelectHoliday(holiday) },
-                                        label = { Text(holiday.shortLabelRu) },
+                                        label = { Text(s.holidayShortLabel(holiday)) },
                                         colors = FilterChipDefaults.filterChipColors(
                                             selectedContainerColor = HearthAmber,
                                             selectedLabelColor = AlpineInk,
@@ -581,12 +618,12 @@ fun SettingsScreen(
                                     modifier = Modifier.size(18.dp)
                                 )
                                 Spacer(Modifier.width(8.dp))
-                                Text("Запустить салют", color = SnowText)
+                                Text(s.settingsLaunchFireworks, color = SnowText)
                             }
                         }
                         Spacer(Modifier.height(6.dp))
                         Text(
-                            text = "Плотность частиц: ${(settings.particleDensity * 100).roundToInt()}%",
+                            text = s.settingsParticleDensity((settings.particleDensity * 100).roundToInt()),
                             style = MaterialTheme.typography.labelLarge,
                             color = SnowText
                         )
@@ -605,24 +642,24 @@ fun SettingsScreen(
 
                 // 3.5. Ambient Sound & New Year Sleigh Bells
                 item {
-                    SettingsSectionCard(title = "Звук и новогодние бубенцы") {
+                    SettingsSectionCard(title = s.settingsSoundSectionTitle) {
                         SettingSwitchRow(
-                            title = "Звук погоды и снега",
-                            subtitle = "Шорох снега, дождь, ветер, гром и природа",
+                            title = s.settingsAmbientSoundTitle,
+                            subtitle = s.settingsAmbientSoundSub,
                             checked = settings.enableAmbientSound,
                             onCheckedChange = { v -> onUpdateSettings { it.copy(enableAmbientSound = v) } },
                             tag = "settings_sound_switch"
                         )
                         SettingSwitchRow(
-                            title = "Слабый голос бубенцов",
-                            subtitle = "Тихий перезвон новогодних бубенцов зимой и в снег",
+                            title = s.settingsSleighBellsTitle,
+                            subtitle = s.settingsSleighBellsSub,
                             checked = settings.enableSleighBells,
                             onCheckedChange = { v -> onUpdateSettings { it.copy(enableSleighBells = v) } },
                             tag = "settings_bells_switch"
                         )
                         Spacer(Modifier.height(4.dp))
                         Text(
-                            text = "Общая громкость: ${(settings.soundVolume * 100).roundToInt()}%",
+                            text = s.settingsMasterVolume((settings.soundVolume * 100).roundToInt()),
                             style = MaterialTheme.typography.labelLarge,
                             color = SnowText
                         )
@@ -638,7 +675,7 @@ fun SettingsScreen(
                             modifier = Modifier.testTag("settings_sound_volume_slider")
                         )
                         Text(
-                            text = "Громкость бубенцов: ${(settings.bellsVolume * 100).roundToInt()}%",
+                            text = s.settingsBellsVolume((settings.bellsVolume * 100).roundToInt()),
                             style = MaterialTheme.typography.labelLarge,
                             color = SnowText
                         )
@@ -659,7 +696,7 @@ fun SettingsScreen(
                 // 4. Performance & Diagnostics
                 item {
                     val diag = state.diagnostics
-                    SettingsSectionCard(title = "Производительность и диагностика") {
+                    SettingsSectionCard(title = s.settingsPerformanceTitle) {
                         QualityProfile.entries.forEach { profile ->
                             val selected = settings.qualityProfile == profile
                             Row(
@@ -673,18 +710,18 @@ fun SettingsScreen(
                             ) {
                                 Column {
                                     Text(
-                                        text = profile.labelRu,
+                                        text = s.qualityLabel(profile),
                                         style = MaterialTheme.typography.titleSmall,
                                         color = if (selected) HearthAmber else SnowText
                                     )
                                     Text(
-                                        text = profile.subtitleRu,
+                                        text = s.qualitySubtitle(profile),
                                         style = MaterialTheme.typography.labelSmall,
                                         color = MistText
                                     )
                                 }
                                 if (selected) {
-                                    Text("Активен", style = MaterialTheme.typography.labelSmall, color = HearthAmber)
+                                    Text(s.actionActive, style = MaterialTheme.typography.labelSmall, color = HearthAmber)
                                 }
                             }
                         }
@@ -693,41 +730,41 @@ fun SettingsScreen(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
-                            DiagnosticCell("FPS", "${diag.fps}")
-                            DiagnosticCell("Персонажи", "${diag.activeCharacters}")
-                            DiagnosticCell("Частицы", "${diag.activeParticles}")
-                            DiagnosticCell("RAM", "${diag.memoryMb} МБ")
+                            DiagnosticCell(s.settingsDiagFps, "${diag.fps}")
+                            DiagnosticCell(s.settingsDiagCharacters, "${diag.activeCharacters}")
+                            DiagnosticCell(s.settingsDiagParticles, "${diag.activeParticles}")
+                            DiagnosticCell(s.settingsDiagRam, "${diag.memoryMb} ${s.settingsMbUnit}")
                         }
                     }
                 }
 
                 // 5. Preview Clock & Info overlay options
                 item {
-                    SettingsSectionCard(title = "Блок часов в предпросмотре") {
-                        SettingSwitchRow("Формат 24 часа", "Выключите для 12-часового формата", settings.use24HourClock,
+                    SettingsSectionCard(title = s.settingsClockSectionTitle) {
+                        SettingSwitchRow(s.settings24hTitle, s.settings24hSub, settings.use24HourClock,
                             { v -> onUpdateSettings { it.copy(use24HourClock = v) } }, "settings_24h_switch")
-                        SettingSwitchRow("Показывать дату", "День недели и число", settings.showDate,
+                        SettingSwitchRow(s.settingsDateTitle, s.settingsDateSub, settings.showDate,
                             { v -> onUpdateSettings { it.copy(showDate = v) } }, "settings_date_switch")
-                        SettingSwitchRow("Показывать город", "Название выбранной локации", settings.showCity,
+                        SettingSwitchRow(s.settingsCityTitle, s.settingsCitySub, settings.showCity,
                             { v -> onUpdateSettings { it.copy(showCity = v) } }, "settings_city_switch")
-                        SettingSwitchRow("Ветер и влажность", "Дополнительные погодные показатели", settings.showExtraMetrics,
+                        SettingSwitchRow(s.settingsExtraTitle, s.settingsExtraSub, settings.showExtraMetrics,
                             { v -> onUpdateSettings { it.copy(showExtraMetrics = v) } }, "settings_extra_switch")
-                        SettingSwitchRow("Светлый текст часов", "Высокий контраст на тёмном фоне", settings.clockTextLight,
+                        SettingSwitchRow(s.settingsClockLightTitle, s.settingsClockLightSub, settings.clockTextLight,
                             { v -> onUpdateSettings { it.copy(clockTextLight = v) } }, "settings_clock_light_switch")
                     }
                 }
 
                 // 6. Privacy & About
                 item {
-                    SettingsSectionCard(title = "О приложении и приватность") {
+                    SettingsSectionCard(title = s.settingsPrivacyTitle) {
                         Text(
-                            text = "Живые сезоны · версия 1.0",
+                            text = s.settingsVersionLine,
                             style = MaterialTheme.typography.titleSmall,
                             color = SnowText
                         )
                         Spacer(Modifier.height(4.dp))
                         Text(
-                            text = "Данные погоды загружаются напрямую по HTTPS из Open-Meteo без передачи персональных данных. Приложение не перехватывает PIN, пароль, биометрию или уведомления.",
+                            text = s.settingsPrivacyBody,
                             style = MaterialTheme.typography.bodyMedium,
                             color = MistText
                         )
@@ -748,7 +785,7 @@ fun SettingsScreen(
                             )
                             Spacer(Modifier.width(8.dp))
                             Text(
-                                text = "Удалить сохранённый город и данные",
+                                text = s.settingsDeleteDataButton,
                                 color = MaterialTheme.colorScheme.error
                             )
                         }
@@ -763,8 +800,8 @@ fun SettingsScreen(
         AlertDialog(
             onDismissRequest = { showLocationRationale = false },
             containerColor = GlassDarkHeavy,
-            title = { Text(stringResource(R.string.location_rationale_title), color = SnowText) },
-            text = { Text(stringResource(R.string.location_rationale_body), color = MistText) },
+            title = { Text(s.locationRationaleTitle, color = SnowText) },
+            text = { Text(s.locationRationaleBody, color = MistText) },
             confirmButton = {
                 TextButton(
                     onClick = {
@@ -777,12 +814,12 @@ fun SettingsScreen(
                         )
                     }
                 ) {
-                    Text("Разрешить", color = HearthAmber)
+                    Text(s.actionAllow, color = HearthAmber)
                 }
             },
             dismissButton = {
                 TextButton(onClick = { showLocationRationale = false }) {
-                    Text("Вручную", color = MistText)
+                    Text(s.actionManual, color = MistText)
                 }
             }
         )
@@ -792,10 +829,10 @@ fun SettingsScreen(
         AlertDialog(
             onDismissRequest = { showDeleteConfirm = false },
             containerColor = GlassDarkHeavy,
-            title = { Text("Очистить данные?", color = SnowText) },
+            title = { Text(s.settingsDeleteDialogTitle, color = SnowText) },
             text = {
                 Text(
-                    "Сохранённый город, кэш погоды и все настройки будут сброшены к значениям по умолчанию.",
+                    s.settingsDeleteDialogBody,
                     color = MistText
                 )
             },
@@ -806,12 +843,12 @@ fun SettingsScreen(
                         onDeleteUserData()
                     }
                 ) {
-                    Text("Удалить", color = MaterialTheme.colorScheme.error)
+                    Text(s.actionDelete, color = MaterialTheme.colorScheme.error)
                 }
             },
             dismissButton = {
                 TextButton(onClick = { showDeleteConfirm = false }) {
-                    Text("Отмена", color = MistText)
+                    Text(s.actionCancel, color = MistText)
                 }
             }
         )

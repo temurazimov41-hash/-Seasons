@@ -14,6 +14,7 @@ import android.os.Bundle
 import android.os.CancellationSignal
 import android.os.Looper
 import androidx.core.content.ContextCompat
+import com.example.domain.AppLanguage
 import com.example.domain.CityOption
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -192,10 +193,12 @@ object LocationHelper {
     suspend fun reverseGeocodeCity(
         context: Context,
         latitude: Double,
-        longitude: Double
+        longitude: Double,
+        language: AppLanguage = AppLanguage.RU
     ): CityOption = withContext(Dispatchers.IO) {
+        val fallbackRegion = if (language == AppLanguage.EN) "By location" else "По геолокации"
         val geocoded = if (Geocoder.isPresent()) {
-            val geocoder = Geocoder(context, Locale.forLanguageTag("ru-RU"))
+            val geocoder = Geocoder(context, Locale.forLanguageTag(language.bcp47))
             fetchAddress(geocoder, latitude, longitude)
         } else null
 
@@ -213,7 +216,7 @@ object LocationHelper {
             ).filter { it.isNotBlank() }
                 .distinct()
                 .joinToString(", ")
-                .ifBlank { "По геолокации" }
+                .ifBlank { fallbackRegion }
 
             if (!cityName.isNullOrBlank()) {
                 return@withContext CityOption(
@@ -247,7 +250,7 @@ object LocationHelper {
         } else {
             CityOption(
                 name = String.format(Locale.US, "%.2f°, %.2f°", latitude, longitude),
-                region = "По геолокации",
+                region = fallbackRegion,
                 latitude = latitude,
                 longitude = longitude
             )

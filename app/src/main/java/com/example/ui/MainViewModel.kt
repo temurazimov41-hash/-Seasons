@@ -14,6 +14,7 @@ import com.example.data.LocationHelper
 import com.example.data.SeasonAndTimeEngine
 import com.example.data.SettingsRepository
 import com.example.data.WeatherRepository
+import com.example.domain.AppLanguage
 import com.example.domain.CityOption
 import com.example.domain.DiagnosticsSnapshot
 import com.example.domain.EnvironmentState
@@ -25,6 +26,7 @@ import com.example.domain.UserSettings
 import com.example.domain.WeatherCondition
 import com.example.domain.WeatherData
 import com.example.domain.WorldEvent
+import com.example.ui.i18n.AppStrings
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -173,19 +175,22 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             result.onSuccess { fresh ->
                 _events.tryEmit(WorldEvent.WeatherUpdated(fresh))
                 val cur = _uiState.value
+                val s = AppStrings.forLanguage(cur.settings.language)
+                val cityLabel = if (cur.settings.city.name == fresh.cityName) s.cityName(cur.settings.city) else fresh.cityName
                 _uiState.value = cur.copy(
                     weather = fresh,
                     isRefreshingWeather = false,
-                    statusMessage = "Погода обновлена (${fresh.cityName})",
+                    statusMessage = s.statusWeatherUpdated(cityLabel),
                     environment = buildEnv(settings = cur.settings, weather = fresh)
                 )
             }.onFailure {
                 _events.tryEmit(WorldEvent.NetworkUnavailable)
                 val cur = _uiState.value
+                val s = AppStrings.forLanguage(cur.settings.language)
                 val msg = if (cur.weather.hasData) {
-                    "Нет сети — показаны сохранённые данные"
+                    s.statusOfflineCached
                 } else {
-                    "Нет сети — не удалось загрузить погоду"
+                    s.statusOfflineNoData
                 }
                 _uiState.value = cur.copy(
                     isRefreshingWeather = false,
@@ -262,33 +267,36 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
      */
     fun locateAndApplyWeather(context: Context) {
         if (_uiState.value.isLocating) return
+        val lang = _uiState.value.settings.language
+        val s = AppStrings.forLanguage(lang)
         locationJob?.cancel()
         _uiState.value = _uiState.value.copy(
             isLocating = true,
             locationError = null,
-            statusMessage = "Определяем местоположение..."
+            statusMessage = s.statusLocating
         )
         locationJob = viewModelScope.launch {
             when (val res = LocationHelper.fetchCurrentLocation(context)) {
                 is LocationFetchResult.Success -> {
-                    val city = LocationHelper.reverseGeocodeCity(context, res.latitude, res.longitude)
+                    val city = LocationHelper.reverseGeocodeCity(context, res.latitude, res.longitude, lang)
+                    val curStrings = AppStrings.forLanguage(_uiState.value.settings.language)
                     _uiState.value = _uiState.value.copy(
                         isLocating = false,
                         locationError = null,
-                        statusMessage = "Геолокация: ${city.name}"
+                        statusMessage = curStrings.statusGeolocationFound(curStrings.cityName(city))
                     )
                     selectCity(city)
                 }
                 LocationFetchResult.PermissionDenied -> {
-                    val msg = "Доступ к геолокации отклонён — выберите город вручную"
+                    val msg = AppStrings.forLanguage(_uiState.value.settings.language).statusLocationDenied
                     _uiState.value = _uiState.value.copy(isLocating = false, locationError = msg, statusMessage = msg)
                 }
                 LocationFetchResult.ProvidersDisabled -> {
-                    val msg = "Включите геолокацию (GPS) в настройках устройства"
+                    val msg = AppStrings.forLanguage(_uiState.value.settings.language).statusLocationDisabled
                     _uiState.value = _uiState.value.copy(isLocating = false, locationError = msg, statusMessage = msg)
                 }
                 LocationFetchResult.Unavailable -> {
-                    val msg = "Не удалось получить координаты — выберите город вручную"
+                    val msg = AppStrings.forLanguage(_uiState.value.settings.language).statusLocationUnavailable
                     _uiState.value = _uiState.value.copy(isLocating = false, locationError = msg, statusMessage = msg)
                 }
             }
@@ -300,13 +308,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun updateCitySearch(query: String) {
+        val lang = _uiState.value.settings.language
         _uiState.value = _uiState.value.copy(citySearchQuery = query, isSearchingCities = true)
         viewModelScope.launch {
-            val result = weatherRepo.searchCities(query)
+            val langCode = if (lang == AppLanguage.EN) "en" else "ru"
+            val result = weatherRepo.searchCities(query, langCode)
+            val s = AppStrings.forLanguage(_uiState.value.settings.language)
             _uiState.value = _uiState.value.copy(
                 citySearchResults = result.getOrDefault(
-                    CityOption.presets.filter { it.name.contains(query, ignoreCase = true) }
-                        .ifEmpty { CityOption.presets }
+                    CityOption.presets.filter {
+                        it.name.contains(query, ignoreCase = true) ||
+                            s.cityName(it).contains(query, ignoreCase = true)
+                    }.ifEmpty { CityOption.presets }
                 ),
                 isSearchingCities = false
             )
@@ -353,17 +366,29 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         updateSettings { it.copy(enableAmbientSound = !it.enableAmbientSound) }
     }
 
+    fun selectLanguage(language: AppLanguage) {
+        if (_uiState.value.settings.language == language) return
+        _uiState.value = _uiState.value.copy(statusMessage = null, locationError = null)
+        updateSettings { it.copy(language = language) }
+    }
+
+    fun toggleLanguage() {
+        val next = if (_uiState.value.settings.language == AppLanguage.RU) AppLanguage.EN else AppLanguage.RU
+        selectLanguage(next)
+    }
+
     fun selectHolidayMode(holiday: HolidayEvent?) {
+        val s = AppStrings.forLanguage(_uiState.value.settings.language)
         if (holiday == null) {
             updateSettings { it.copy(enableHolidayEvents = true, autoHoliday = true) }
-            _uiState.value = _uiState.value.copy(statusMessage = "Праздник: по календарю")
+            _uiState.value = _uiState.value.copy(statusMessage = s.statusHolidayAuto)
         } else if (holiday == HolidayEvent.NONE) {
             updateSettings { it.copy(autoHoliday = false, manualHoliday = HolidayEvent.NONE) }
-            _uiState.value = _uiState.value.copy(statusMessage = "Праздник отключён")
+            _uiState.value = _uiState.value.copy(statusMessage = s.statusHolidayOff)
         } else {
             updateSettings { it.copy(enableHolidayEvents = true, autoHoliday = false, manualHoliday = holiday) }
             _uiState.value = _uiState.value.copy(
-                statusMessage = "${holiday.labelRu}: ${holiday.subtitleRu}",
+                statusMessage = "${s.holidayLabel(holiday)}: ${s.holidaySubtitle(holiday)}",
                 fireworkTriggerSeq = _uiState.value.fireworkTriggerSeq + 1
             )
         }
@@ -391,15 +416,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun deleteUserData() {
         viewModelScope.launch {
+            val lang = _uiState.value.settings.language
+            val s = AppStrings.forLanguage(lang)
             settingsRepo.clearAllUserData()
             val emptyWeather = WeatherData.initialEmpty(CityOption.defaultCity)
-            val defaultSettings = UserSettings()
+            val defaultSettings = UserSettings(language = lang)
+            settingsRepo.updateSettings { it.copy(language = lang) }
             _uiState.value = _uiState.value.copy(
                 settings = defaultSettings,
                 weather = emptyWeather,
                 locationError = null,
                 environment = buildEnv(defaultSettings, emptyWeather),
-                statusMessage = "Сохранённый город и настройки удалены"
+                statusMessage = s.statusDataCleared
             )
             refreshWeather(CityOption.defaultCity)
         }
